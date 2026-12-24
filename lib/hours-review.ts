@@ -92,10 +92,10 @@ export function correctHours(
     if(asg.itemId&&!target.items.some(i=>i.id===asg.itemId))throw new Error("El mueble de destino no existe.");
     const amount=index===parts.length-1?Math.round((entry.amount-allocatedCost)*100)/100:Math.round(entry.amount*a.hours/total*100)/100;
     allocatedCost=Math.round((allocatedCost+amount)*100)/100;
-    return {entryId:index===0?entry.id:ctx.id(),projectId:asg.projectId,assignmentId:asg.id,itemId:asg.itemId,rubro:asg.rubro,date:entry.date,hours:a.hours,amount};
+    return {entryId:index===0?entry.id:ctx.id(),projectId:asg.projectId,assignmentId:asg.id,budgetCategoryId:asg.budgetCategoryId,itemId:asg.itemId,interventionId:asg.interventionId,rubro:asg.rubro,date:entry.date,hours:a.hours,amount};
   });
   const eventId=input.requestId??ctx.id();
-  const previous={date:entry.date,projectId:entry.projectId,itemId:entry.itemId,rubro:entry.rubro,hours:total,amount:entry.amount,assignmentId:entry.assignmentId};
+  const previous={date:entry.date,projectId:entry.projectId,itemId:entry.itemId,rubro:entry.rubro,hours:total,amount:entry.amount,assignmentId:entry.assignmentId,budgetCategoryId:entry.budgetCategoryId};
   const added = new Map<string, Project["actualEntries"]>();
   for(const allocation of allocations){
     const {entryId,hours,...point}=allocation;

@@ -593,6 +593,8 @@ export function logHours(
     itemId: a.itemId,
     rubro: a.rubro,
     assignmentId: a.id,
+    budgetCategoryId: a.budgetCategoryId,
+    ...(a.interventionId ? { interventionId: a.interventionId } : {}),
     categoryId: input.categoryId,
     notes: input.comment,
     createdBy: ctx.actor,

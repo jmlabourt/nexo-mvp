@@ -8,7 +8,8 @@ import { currentContract, originalContract, reviseContract, setPaymentTerms, ter
 import { createId } from "@/lib/activity";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/formatting";
 import { useAppStore } from "@/store/use-app-store";
-import { useLedgerBacked } from "@/store/selectors";
+import { ProjectExpansionForm } from "./project-expansion-form";
+import { useIdentity, useLedgerBacked } from "@/store/selectors";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,8 @@ const SESSIONS = ["administracion", "gerencia"] as const;
 
 export function ContractTerms({ project }: { project: Project }) {
   const ledgerBacked = useLedgerBacked();
+  const local = useAppStore((s) => s.demoLocal);
+  const { session } = useIdentity();
   const ledger = useAppStore((s) => s.ledger);
   const record = useAppStore((s) => s.recordLedger);
   const [rev, setRev] = useState({ amount: "", reason: "" });
@@ -84,13 +87,20 @@ export function ContractTerms({ project }: { project: Project }) {
                     <TD className="whitespace-nowrap">{formatDateTime(r.at)}</TD>
                     <TD className="text-right tabular">{formatCurrency(r.previous)}</TD>
                     <TD className="text-right tabular">{formatCurrency(r.next)}</TD>
-                    <TD>{r.reason}</TD>
+                    <TD>{r.reason}{r.expansion && (
+                      <div className="text-xs">
+                        {r.expansion.reference} · aprobada el {formatDate(r.expansion.approvedOn)}
+                        {r.expansion.originalApprovedOn && <p>Aprobación original documentada el {formatDate(r.expansion.originalApprovedOn)}</p>}
+                        {r.expansion.interventions.map((work) => <p key={work.id}>{work.name} · {work.affectedUnits} unidades · {formatCurrency(work.lines.reduce((total, line) => total + line.total, 0))} presupuestados</p>)}
+                      </div>
+                    )}</TD>
                     <TD>{r.by}</TD>
                   </TR>
                 ))}
               </TBody>
             </Table>
           )}
+          {local && session === "administracion" && project.baseline && !project.isClosed && <ProjectExpansionForm project={project} />}
           {!project.isClosed && (
             <form
               className="flex flex-wrap items-end gap-2"

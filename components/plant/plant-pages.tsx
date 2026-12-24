@@ -34,9 +34,9 @@ export function PlantSummaryPage() {
   const list = projects.filter((p) => !p.isClosed && ["production", "installation"].includes(p.status));
   return <div className="space-y-4">
     <PageHeader title="Hoy" subtitle={`Producción del ${formatDate(today)} · Proyecto → Mueble → Rubro → Materiales`} actions={<OwnHoursButton />} />
-    <MaterialArrivalNotices/>
     {!list.length && <p className="text-sm text-slate-500">No hay proyectos activos en producción.</p>}
     {list.map((p) => <ProjectCard key={p.id} project={p} onAssign={setDraft} todayOnly />)}
+    <MaterialArrivalNotices/>
     <AssignmentDialog draft={draft} onClose={() => setDraft(null)} />
   </div>;
 }
@@ -145,7 +145,7 @@ export function PlantAlertsPage() {
       {alerts.length === 0 ? (
         <EmptyState icon={AlertTriangle} title="Sin alertas de planta" description="Cuando haya desvíos de horas o falte asignar a alguien, aparece acá." />
       ) : (
-        alerts.map((a) => <AlertItem key={a.id} alert={a} readOnly link={{ href:a.id.startsWith("review:") ? "/planta/operarios?tab=horas" : a.id.startsWith("overload:") ? "/planta/asignaciones" : "/planta/proyectos",label:"Revisar registro" }} />)
+        alerts.map((a) => <AlertItem key={a.id} alert={a} readOnly link={{ href:a.kind==="unassigned" ? "/planta/asignaciones#pendientes-asignar" : a.id.startsWith("review:") ? "/planta/operarios?tab=horas" : a.id.startsWith("overload:") ? "/planta/asignaciones" : "/planta/proyectos",label:"Revisar registro" }} />)
       )}
     </div>
   );

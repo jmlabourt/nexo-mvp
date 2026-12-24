@@ -32,9 +32,10 @@ import { costSettingsError, hourRatesError } from "@/lib/cost-settings";
 import { buildSeed } from "@/lib/seed-data";
 import * as ops from "@/lib/project-operations";
 import * as circuit from "@/lib/circuit";
-import { EMPTY_LEDGER, normalizeLedger, addRate as addEmployeeRate, type LedgerCtx } from "@/lib/ledger";
+import { EMPTY_LEDGER, currentContract, deliveredUnits, handoversOf, normalizeLedger, addRate as addEmployeeRate, type LedgerCtx } from "@/lib/ledger";
 import { closeCheck } from "@/lib/tablero";
 import { setRubroNames } from "@/lib/rubros";
+import { approveExpansion, projectInterventions, type ExpansionInput } from "@/lib/project-expansion";
 import { afterPublishedBom, afterMaterialArrival, configuredOperators } from "@/lib/frontend-work";
 import { executeWork, correctExecution, type ExecutionInput, type ExecutionCorrection } from "@/lib/work-execution";
 import { correctHours, type HoursCorrectionInput } from "@/lib/hours-review";
@@ -60,6 +61,7 @@ import { invoiceActivity, invoiceEntries, invoiceError, nextOrderNumber, orderDr
 import { todayISO } from "@/lib/formatting";
 import { hourRatesAt, OVERTIME_SUBJECT, priceChange, priceChangeError, valueAt } from "@/lib/price-history";
 import { applyCorrection, correctionError, type CorrectionInput, type CorrectionReceipt } from "@/lib/corrections";
+import { budgetOptions, budgetChoiceError } from "@/lib/budget-work";
 import { assignmentError, type AssignmentInput } from "@/lib/plant";
 import { registerMaterialsLocal, closeDay, closeDayPayload, deliverMaterial, deliveryPayload, directMaterialUsage, type CloseDayInput, type DeliveryInput, type DirectMaterialUsageInput } from "@/lib/plant-materials";
 
@@ -169,6 +171,8 @@ interface AppState {
   addBudgetLine: (id: string, input: ops.BudgetLineInput) => Result;
   updateBudgetLine: (id: string, lineId: string, input: ops.BudgetLineInput) => Result;
   removeBudgetLine: (id: string, lineId: string) => Result;
+  approveExpansionLocal: (id: string, input: ExpansionInput) => Result;
+  completeInterventionLocal: (id: string, interventionId: string) => Result;
   closeProject: (id: string) => Result;
 
   addPurchaseEntry: (id: string, input: ops.PurchaseInput) => Result;
@@ -441,8 +445,13 @@ export const useAppStore = create<AppState>()(
         const previous = get();
         const next = { ...previous, ...patch };
         if (typeof window !== "undefined" && previous.demoLocal && next.demoLocal && demoDataChanged(next as unknown as Record<string, unknown>, previous as unknown as Record<string, unknown>)
-          && !writeDemo(pickDemoData(next as unknown as Record<string, unknown>))) {
-          throw new ops.DomainError("El cambio no quedó guardado: falló el almacenamiento local. Conservamos los datos anteriores; reintentá cuando haya espacio o el almacenamiento esté habilitado.");
+        ) {
+          const revisions = next.ledger.contractRevisions;
+          const expansion = revisions.length > previous.ledger.contractRevisions.length && !!revisions.at(-1)?.expansion;
+          if (!writeDemo(pickDemoData(next as unknown as Record<string, unknown>), undefined, undefined, expansion)) {
+            if (expansion) throw new ops.DomainError("No se pudo verificar el guardado de la ampliación en el almacenamiento local. Revisá el historial antes de reintentar.");
+            throw new ops.DomainError("El cambio no quedó guardado: falló el almacenamiento local. Conservamos los datos anteriores; reintentá cuando haya espacio o el almacenamiento esté habilitado.");
+          }
         }
         rawSet(patch);
       };
@@ -790,6 +799,29 @@ export const useAppStore = create<AppState>()(
             return ops.removeBudgetLine(p, lineId, ctx());
           }),
 
+        approveExpansionLocal: (id, input) =>
+          run(() => {
+            const state = get();
+            const who = effectiveIdentity(state);
+            if (!state.demoLocal || who.session !== "administracion") throw new ops.DomainError("Administración registra las ampliaciones en el modo local.");
+            const result = approveExpansion(find(id), state.ledger, input, ctx());
+            set({ projects: state.projects.map((p) => p.id === id ? result.project : p), ledger: result.ledger });
+            return undefined;
+          }),
+
+        completeInterventionLocal: (id, interventionId) =>
+          run(() => {
+            const state = get();
+            if (!state.demoLocal || effectiveIdentity(state).session !== "jefe_planta") throw new ops.DomainError("Planta confirma las intervenciones en el modo local.");
+            const project = find(id);
+            if (project.isClosed || !projectInterventions(state.ledger, id).some((work) => work.id === interventionId)) throw new ops.DomainError("La intervención no está disponible.");
+            if (project.completedInterventions?.[interventionId]) return undefined;
+            const event = ctx();
+            const completedInterventions = { ...project.completedInterventions, [interventionId]: { date: todayISO(), at: event.now, by: event.actor } };
+            set({ projects: state.projects.map((p) => p.id === id ? { ...project, completedInterventions } : p) });
+            return undefined;
+          }),
+
         closeProject: (id) =>
           run(() => {
             const project = find(id);
@@ -937,6 +969,9 @@ export const useAppStore = create<AppState>()(
             if (!item) throw new ops.DomainError("Producto no encontrado.");
             const unitsError = completedUnitsError(item, units);
             if (unitsError) throw new ops.DomainError(unitsError);
+            if (get().demoLocal && units < deliveredUnits(handoversOf(get().ledger, projectId), item)) {
+              throw new ops.DomainError("Las unidades terminadas no pueden ser menos que las ya entregadas.");
+            }
             const now = new Date().toISOString();
             // Ya se guarda con la función de planta: se actualiza la memoria sin volver a escribir el proyecto.
             set({
@@ -971,6 +1006,9 @@ export const useAppStore = create<AppState>()(
             if (effectiveIdentity(get()).session === "administracion") throw new ops.DomainError("Esta operación corresponde a Planta.");
             const who = effectiveIdentity(get()).roleKey;
             if (who !== "admin" && who !== "jefe_planta") throw new ops.DomainError("El registro directo de material lo hace el Jefe de planta.");
+            if (input.interventionId && (!get().demoLocal || !projectInterventions(get().ledger, input.projectId).some((work) => work.id === input.interventionId && work.itemId === input.itemId))) {
+              throw new ops.DomainError("Elegí una intervención del mueble seleccionado.");
+            }
             if (get().demoLocal) {
               const r = registerMaterialsLocal(find(input.projectId),get().stock,get().deliveries,input,{ ...ctx(),today:todayISO() });
               set({ projects:get().projects.map((p) => p.id === input.projectId ? r.project : p),stock:r.stock });
@@ -1297,9 +1335,26 @@ export const useAppStore = create<AppState>()(
             const planned=assignments.filter(a=>a.id!==input.id&&a.operatorId===input.operatorId&&a.date===input.date).reduce((sum,a)=>sum+a.plannedHours,0)+input.plannedHours;
             if(planned>capacity+1e-6&&(input.overloadReason?.trim().length??0)<3)throw new ops.DomainError(`La persona quedaría con ${planned} h sobre ${capacity} h disponibles. Indicá el motivo de la sobreasignación.`);
             const previous = input.id ? assignments.find((a) => a.id === input.id) : undefined;
+            const interventionId = input.interventionId ?? (previous?.projectId === input.projectId && previous.itemId === input.itemId && previous.rubro === input.rubro ? previous.interventionId : undefined);
+            if (interventionId) {
+              const work = projectInterventions(get().ledger, input.projectId).find((row) => row.id === interventionId);
+              if (!get().demoLocal || !work || work.itemId !== input.itemId || !work.rubros.some((r) => r.rubro === input.rubro)) {
+                throw new ops.DomainError("La intervención debe corresponder al mueble y rubro asignados.");
+              }
+            }
+            const lines = projects.find(p => p.id === input.projectId)!.budgetLines;
+            const scope = { ...input, interventionId };
+            const checkBudget = get().demoLocal && (input.hourKind ?? "labor") === "labor";
+            const choiceError = checkBudget && budgetChoiceError(lines, scope);
+            if (choiceError) throw new ops.DomainError(choiceError);
+            const options = checkBudget ? budgetOptions(lines, scope) : undefined;
+            const budgetCategoryId = input.budgetCategoryId === undefined && options?.size === 1
+              ? options.keys().next().value : input.budgetCategoryId;
             const a: WorkAssignment = {
+              budgetCategoryId,
               id: input.id ?? createId("asg"),
               batchId: previous?.batchId,
+              ...(interventionId ? { interventionId } : {}),
               overloadReason:input.overloadReason?.trim()||undefined,
               projectId: input.projectId,
               hourKind: input.hourKind ?? "labor",
@@ -1326,7 +1381,11 @@ export const useAppStore = create<AppState>()(
           if(!state.demoLocal)throw new ops.DomainError("El alta múltiple atómica está disponible en frontend local; falta integración backend. No se guardaron asignaciones.");
           if(effectiveIdentity(state).session!=="jefe_planta")throw new ops.DomainError("La planificación corresponde a Planta.");
           if(!requestId.trim()||!inputs.length)throw new ops.DomainError("El lote requiere identidad y al menos una asignación.");
-          const signature=(a:AssignmentInput)=>JSON.stringify([a.projectId,a.itemId??null,a.operatorId,a.rubro,a.date,a.plannedHours,a.hourKind??"labor"]);
+          const automaticCategory = (a: AssignmentInput) => {
+            const options = budgetOptions(state.projects.find(p => p.id === a.projectId)?.budgetLines ?? [], a);
+            return options.size === 1 ? options.keys().next().value : undefined;
+          };
+          const signature=(a:AssignmentInput)=>JSON.stringify([a.projectId,a.itemId??null,a.operatorId,a.rubro,a.date,a.plannedHours,a.hourKind??"labor",a.interventionId??null,a.budgetCategoryId === undefined ? automaticCategory(a) : a.budgetCategoryId]);
           const previous=state.assignments.filter(a=>a.batchId===requestId);
           if(previous.length){
             if(previous.length!==inputs.length||inputs.some((a,i)=>signature(a)!==signature(previous.find(p=>p.id===`${requestId}-${i}`)??{} as AssignmentInput)))throw new ops.DomainError("El identificador del lote ya fue utilizado con otros datos; revisá las asignaciones existentes.");
@@ -1335,6 +1394,8 @@ export const useAppStore = create<AppState>()(
           if(new Set(inputs.map(signature)).size!==inputs.length)throw new ops.DomainError("El lote contiene asignaciones repetidas.");
           const operators=configuredOperators(state.operators,state.ledger);
           for(const a of inputs){
+            const invalidChoice = (a.hourKind ?? "labor") === "labor" && budgetChoiceError(state.projects.find(p => p.id === a.projectId)?.budgetLines ?? [], a);
+            if (invalidChoice) throw new ops.DomainError(invalidChoice);
             const error=assignmentError(a,{projects:state.projects,operators});if(error)throw new ops.DomainError(error);
             if(!state.ledger.rubroCatalog.some(r=>r.id===a.rubro&&r.active)||!operators.find(o=>o.id===a.operatorId)?.enabledRubros?.includes(a.rubro))throw new ops.DomainError("Rubro no habilitado para una de las personas del lote.");
           }
@@ -1600,6 +1661,21 @@ export const useAppStore = create<AppState>()(
             const isolatedData=structuredClone(pickDemoData(state as unknown as Record<string,unknown>));
             const returned=fn(candidate,context,{...state,...isolatedData,ledger:candidate});
             const ledger=Object.fromEntries(Object.entries(returned).map(([key,value])=>[key,JSON.stringify(value)===JSON.stringify(state.ledger[key as keyof Ledger])?state.ledger[key as keyof Ledger]:value])) as unknown as Ledger;
+            if (ledger.contractRevisions !== state.ledger.contractRevisions && state.ledger.contractRevisions.some((revision) =>
+              revision.expansion && JSON.stringify(ledger.contractRevisions.find((row) => row.id === revision.id)) !== JSON.stringify(revision))) {
+              throw new ops.DomainError("Las ampliaciones aprobadas se conservan como historial.");
+            }
+            if (ledger.handovers !== state.ledger.handovers) {
+              if (!["jefe_planta", "gerencia"].includes(who.session)) throw new ops.DomainError("La entrega la confirma Planta o Gerencia.");
+              const previous = state.ledger.handovers;
+              const nextById = new Map(ledger.handovers.map((row) => [row.id, row]));
+              if (nextById.size !== ledger.handovers.length || previous.some((row) => JSON.stringify(row) !== JSON.stringify(nextById.get(row.id)))) {
+                throw new ops.DomainError("Las entregas conservan su historial y no se duplican.");
+              }
+              if (!state.demoLocal && ledger.handovers.some((row) => row.quantities && !previous.some((old) => old.id === row.id))) {
+                throw new ops.DomainError("Las entregas parciales solo se guardan en el modo local.");
+              }
+            }
             validateInternalHoursChange(state.ledger,ledger,state.projects,employee,who.session,context,state.priceHistory);
             if(ledger.internalHours!==state.ledger.internalHours)ledger.internalHours=ledger.internalHours.map(h=>{if(state.ledger.internalHours.some(old=>old.id===h.id))return h;const valued=employee?employeeCost(ledger,employee,h.date,h.categoryId,state.priceHistory):undefined;const category=ledger.staffCategories?.find(c=>c.id===valued?.categoryId);return category?{...h,categoryId:category.id,categoryName:category.name,costCategory:category.category}:h;});
             if (state.demoLocal) {
@@ -1608,6 +1684,18 @@ export const useAppStore = create<AppState>()(
               const financeChanged=ledger.salesInvoices!==state.ledger.salesInvoices || ledger.collections!==state.ledger.collections || ledger.supplierPayments!==state.ledger.supplierPayments || ledger.financialCorrections!==state.ledger.financialCorrections;
               if(financeChanged && who.session!=="administracion")throw new ops.DomainError("Facturas, cobros y pagos efectivos se registran exclusivamente en Administración; Gerencia solo consulta.");
               if(financeChanged){
+                if (ledger.salesInvoices !== state.ledger.salesInvoices) {
+                  for (const project of state.projects) {
+                    const invoices = ledger.salesInvoices.filter((invoice) => invoice.projectId === project.id && !invoice.cancelled);
+                    if (!invoices.some((invoice) => invoice.handoverId)) continue;
+                    const total = invoices.reduce((sum, invoice) => sum + invoice.amount, 0);
+                    const previous = state.ledger.salesInvoices.filter((invoice) => invoice.projectId === project.id && !invoice.cancelled).reduce((sum, invoice) => sum + invoice.amount, 0);
+                    if (total > currentContract(project, ledger) + 0.005 && total > previous + 0.005) {
+                      throw new ops.DomainError("Las facturas asociadas a entregas no pueden aumentar el exceso sobre el contrato vigente.");
+                    }
+                  }
+                }
+
                 const corrections=ledger.financialCorrections??[],oldCorrections=state.ledger.financialCorrections??[];
                 if(oldCorrections.some(c=>JSON.stringify(corrections.find(x=>x.id===c.id))!==JSON.stringify(c)))throw new ops.DomainError("El historial financiero es inmutable.");
                 for(const [field,entity] of [["salesInvoices","invoice"],["collections","collection"],["supplierPayments","payment"]] as const){

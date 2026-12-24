@@ -1,5 +1,6 @@
 /** Demo local: hechos financieros compartidos y correcciones auditadas. Sin integración bancaria. */
 import type { Collection,Ledger,PaymentRequest,Project,PurchaseOrder,SalesInvoice,SupplierPayment } from "@/types";
+import { formatCurrency, formatDate } from "./formatting";
 import { createId } from "./activity";
 import { DomainError } from "./project-operations";
 import { confirmSupplierPayment,currentContract,invoiceBalance,paidOf,registerCollection,termsOf,type LedgerCtx,type CollectionInput } from "./ledger";
@@ -61,9 +62,9 @@ export function financeReminders(projects:Project[],l:Ledger,today:string,dueSoo
   let legacy=invoices.filter(i=>!i.milestoneId).reduce((s,i)=>s+i.amount,0);
   for(const s of termsOf(l,p.id).schedule.filter(s=>s.date<=today).sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id))){
    const matched=invoices.filter(i=>i.milestoneId===s.id).reduce((sum,i)=>sum+i.amount,0);const covered=Math.min(Math.max(0,s.amount-matched),legacy);legacy-=covered;
-   const pending=round(s.amount-matched-covered);if(pending>0.005)out.push({id:`invoice-${p.id}-${s.id}`,projectId:p.id,kind:"invoice",message:`${s.label}: falta emitir ${pending}; hito ${s.date}.`});
+   const pending=round(s.amount-matched-covered);if(pending>0.005)out.push({id:`invoice-${p.id}-${s.id}`,projectId:p.id,kind:"invoice",message:`${s.label}: falta emitir ${formatCurrency(pending)} · Hito ${formatDate(s.date)}.`});
   }
-  for(const i of invoices){const balance=invoiceBalance(l,i.id);if(balance<=0||!i.dueDate)continue;const days=Math.ceil((Date.parse(i.dueDate)-Date.parse(today))/86400000);if(days<=dueSoonDays)out.push({id:`collection-${i.id}`,projectId:p.id,kind:"collection",message:`Factura ${i.number}: ${balance} pendientes; ${days<0?"vencida":"próxima a vencer"} ${i.dueDate}.`});}
+  for(const i of invoices){const balance=invoiceBalance(l,i.id);if(balance<=0||!i.dueDate)continue;const days=Math.ceil((Date.parse(i.dueDate)-Date.parse(today))/86400000);if(days<=dueSoonDays)out.push({id:`collection-${i.id}`,projectId:p.id,kind:"collection",message:`Factura ${i.number}: ${formatCurrency(balance)} pendientes · ${days<0?"vencida":"próxima a vencer"} ${formatDate(i.dueDate)}.`});}
  }
  return out;
 }

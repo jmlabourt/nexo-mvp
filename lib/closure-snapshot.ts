@@ -15,6 +15,8 @@ import {
   finalMargin,
   mainDeviation,
   marginDeltaPoints,
+  missingMaterialCost,
+  MISSING_MATERIAL_COST,
   usageProjectCost,
 } from "./calculations";
 import { CATEGORY_LABELS } from "./constants";
@@ -185,6 +187,9 @@ function summaryText(
     parts.push(
       `Se vendió por ${formatCurrency(project.salesPrice)}. Costo presupuestado ${formatCurrency(s.budget_total)} (rentabilidad esperada ${formatPercent(s.expected_margin)}); costo real final ${formatCurrency(s.final_cost)} (rentabilidad real ${formatPercent(s.final_margin)}, ${formatMarginPoints(s.margin_delta_points, { signed: true })}).`,
     );
+  } else if (s.pending_costs?.length) {
+    parts.push(`Costo presupuestado ${formatCurrency(s.budget_total)}. Costo real parcial ${formatCurrency(s.final_cost)}. Rentabilidad final pendiente.`);
+    if (project.salesPrice <= 0) parts.push("No tenía precio de venta cargado.");
   } else {
     parts.push(`Costo presupuestado ${formatCurrency(s.budget_total)}; costo real final ${formatCurrency(s.final_cost)}. No tenía precio de venta cargado.`);
   }
@@ -211,7 +216,9 @@ export function buildClosureSnapshot(project: Project, extra: { closedBy?: strin
   const breakdown = categoryBreakdown(project);
   const main = mainDeviation(breakdown);
   const expected = expectedMargin(project.salesPrice, project.budgetLines);
-  const final = finalMargin(project);
+  const remainingCosts = new Set(extra.pendingCosts);
+  if (missingMaterialCost(project)) remainingCosts.add(MISSING_MATERIAL_COST);
+  const final = remainingCosts.size ? null : finalMargin(project);
   const dates = costDates(project);
   const closedOn = project.closedAt ? project.closedAt.slice(0, 10) : null;
   const materials = materialsOf(project);
@@ -240,11 +247,11 @@ export function buildClosureSnapshot(project: Project, extra: { closedBy?: strin
     })),
     main_deviation_category: main?.category ?? null,
     main_deviation_amount: main ? r2(main.projectedVariance.amount) : null,
+    ...(extra.pendingCosts !== undefined || remainingCosts.size > 0 ? { pending_costs: [...remainingCosts] } : {}),
   };
   return {
     ...base,
     summary_text: summaryText(project, base, main ? CATEGORY_LABELS[main.category] : null, main?.projectedVariance.percent ?? null, materialHighlights(materials)),
     ...(extra.closedBy !== undefined ? { closed_by: extra.closedBy } : {}),
-    ...(extra.pendingCosts !== undefined ? { pending_costs: extra.pendingCosts } : {}),
   };
 }

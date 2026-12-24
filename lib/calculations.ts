@@ -1,3 +1,4 @@
+import { quotedLabor } from "./budget-work";
 // ─────────────────────────────────────────────────────────────
 // Cálculos económicos de Blerp — funciones puras, sin UI ni estado.
 //
@@ -112,6 +113,15 @@ export function purchasesTotal(project: Pick<Project, "purchaseEntries">): numbe
 export function nonMaterialActualCost(project: Pick<Project, "actualEntries">): number {
   return round2(project.actualEntries.reduce((s, e) => s + e.amount, 0));
 }
+
+export function missingMaterialCost(project: Project): boolean {
+  const budget = budgetByCategory(project.budgetLines).materials;
+  return budget > 0
+    && !project.actualEntries.some((entry) => entry.category === "materials")
+    && !project.materialUsages.some((usage) => usage.quantityConsumed > 0 || usage.wasteQuantity > 0);
+}
+
+export const MISSING_MATERIAL_COST = "Falta registrar el costo real de materiales.";
 
 export function actualCostToDate(project: Pick<Project, "actualEntries" | "materialUsages">): number {
   return round2(materialActualCost(project.materialUsages) + nonMaterialActualCost(project));
@@ -380,6 +390,13 @@ export interface LaborCostDetail {
 /** Sustitución por categoría identificable y rubro; no reparte costos ni horas entre muebles históricos. */
 export function laborCostDetails(project:Pick<Project,"budgetLines"|"actualEntries">&Partial<Pick<Project,"id">>,ledger?:Ledger):LaborCostDetail[]{
  const rows=new Map<string,LaborCostDetail>();
+ const quotedRows = new Map<BudgetLine, LaborCostDetail>();
+ const pricedHours = new Set<LaborCostDetail>();
+ // Si hay ejecución sin mueble, se conserva el alcance conjunto sin repartir horas entre muebles.
+ const byItem = (line: BudgetLine) => line.quotationItemId && !project.actualEntries.some(e =>
+   e.category === "labor" && e.labor && !e.itemId && e.rubro === line.rubro &&
+   e.interventionId === line.interventionId && (e.budgetCategoryId === undefined || e.budgetCategoryId === line.staffCategoryId)
+ ) ? line.quotationItemId : "";
  const categoryOf=(l:BudgetLine)=>l.staffCategoryId??(ledger?.staffCategories?.some(c=>c.id===l.hourRateId)?l.hourRateId:undefined);
  const ensure=(category:HourCategory,id:string|undefined,rubro:BudgetLine["rubro"],name:string,suffix="")=>{
   const key=`${category}|${id??"legacy"}|${category==="labor"?rubro??"":""}|${suffix}`;
@@ -389,33 +406,54 @@ export function laborCostDetails(project:Pick<Project,"budgetLines"|"actualEntri
  for(const l of project.budgetLines){
   if(!["labor","design","admin"].includes(l.category))continue;
   const id=categoryOf(l),name=l.staffCategoryName??ledger?.staffCategories?.find(c=>c.id===id)?.name??(l.category==="labor"?"Trabajo productivo":"Agrupación histórica sin categoría identificada");
-  const row=ensure(l.category as HourCategory,id,l.rubro,name,l.unit==="h"&&l.quantity!==null?"":"importe");row.budget+=l.total;if(l.unit==="h"&&l.quantity!==null)row.estimatedHours+=l.quantity;
+  const hourly = l.unit === "h" && l.quantity !== null;
+  const scope = l.category === "labor" && hourly ? JSON.stringify([l.interventionId, byItem(l)]) : "";
+  const row = ensure(l.category as HourCategory,id,l.rubro,name,hourly ? scope : "importe");
+  row.budget += l.total;
+  if (hourly) {
+    row.estimatedHours += l.quantity ?? 0;
+    quotedRows.set(l, row);
+    if (l.category === "labor" && id) pricedHours.add(row);
+  }
  }
  const add=(category:HourCategory,id:string|undefined,rubro:BudgetLine["rubro"],name:string,source:LaborCostDetail["sources"][number],separate=false)=>{
   let row:LaborCostDetail|undefined;
-  if(!separate&&category==="labor"&&source.itemId){
-    const ids=new Set(project.budgetLines.filter(l=>l.category==="labor"&&l.rubro===rubro&&l.quotationItemId===source.itemId).map(categoryOf));
-    if(ids.size===1)row=[...rows.values()].find(r=>r.category==="labor"&&r.rubro===rubro&&ids.has(r.categoryId)&&r.estimatedHours>0);
-  }
-  if(!separate&&!row){
+  if(!separate){
     const aggregate=[...rows.values()].filter(r=>r.category===category&&(category!=="labor"||r.rubro===rubro||!r.rubro)&&r.budget>0);
     if(aggregate.length===1&&!aggregate[0].categoryId&&aggregate[0].key.endsWith("importe"))row=aggregate[0];
   }
   if(!separate&&!row){row=[...rows.values()].find(r=>r.category===category&&r.categoryId===id&&(category!=="labor"||r.rubro===rubro)&&!r.key.endsWith("importe"));
    if(!row){const legacy=[...rows.values()].filter(r=>r.category===category&&!r.categoryId&&(category!=="labor"||r.rubro===rubro)&&!r.key.endsWith("importe"));if(legacy.length===1)row=legacy[0];}
   }
-  if(!row&&!separate&&category==="labor"){
-    let candidates=[...rows.values()].filter(r=>r.category===category&&r.rubro===rubro&&r.estimatedHours>0);
-    if(source.itemId){const ids=new Set(project.budgetLines.filter(l=>l.category==="labor"&&l.rubro===rubro&&l.quotationItemId===source.itemId).map(categoryOf));if(ids.size)candidates=candidates.filter(r=>ids.has(r.categoryId));}
-    if(candidates.length===1)row=candidates[0];
-  }
   row??=ensure(category,id,rubro,name,separate?`indirecto:${source.id}`:source.hours===null?"importe":"");
   row.actual+=source.amount;row.actualHours+=source.hours??0;row.sources.push(source);
  };
- for(const e of project.actualEntries){if(!["labor","design","admin"].includes(e.category))continue;add(e.category as HourCategory,e.categoryId,e.rubro,ledger?.staffCategories?.find(c=>c.id===e.categoryId)?.name??e.description,{id:e.id,date:e.date,hours:e.labor?.hours??null,amount:e.amount,description:e.description,employeeId:e.operatorId,itemId:e.itemId});}
+ for (const e of project.actualEntries) {
+  if (!["labor","design","admin"].includes(e.category)) continue;
+  const source = {id:e.id,date:e.date,hours:e.labor?.hours??null,amount:e.amount,description:e.description,employeeId:e.operatorId,itemId:e.itemId};
+  if (e.category === "labor" && e.labor) {
+    const choices = new Set(quotedLabor(project.budgetLines, e)
+      .filter(l => e.budgetCategoryId === undefined || categoryOf(l) === e.budgetCategoryId)
+      .map(l => quotedRows.get(l)!));
+    let row = choices.size === 1 ? [...choices][0] : undefined;
+    if (!row && e.budgetCategoryId === undefined && !e.interventionId && !choices.size) {
+      const amounts = [...rows.values()].filter(r => r.category === "labor" && !r.categoryId && r.key.endsWith("importe") && (!r.rubro || r.rubro === e.rubro));
+      if (amounts.length === 1) row = amounts[0];
+    }
+    if (!row) {
+      const pending = choices.size > 1 || typeof e.budgetCategoryId === "string";
+      row = ensure("labor",undefined,e.rubro,pending ? "Categoría presupuestada pendiente de vincular" : "Trabajo adicional sin partida",pending ? "pendiente" : "adicional");
+    }
+    row.actual += e.amount;
+    row.actualHours += e.labor.hours;
+    row.sources.push(source);
+    continue;
+  }
+  add(e.category as HourCategory,e.categoryId,e.rubro,ledger?.staffCategories?.find(c=>c.id===e.categoryId)?.name??e.description,source);
+ }
  if(ledger&&project.id){
   for(const h of staffCostRecords(project.id,ledger))add(h.category,h.categoryId,undefined,h.name,{id:h.id,date:h.date,hours:h.hours,amount:h.amount??0,description:h.task,employeeId:h.employeeId},h.allocated);
   for(const e of (ledger.externalWork??[]).filter(e=>e.projectId===project.id&&e.status!=="commissioned"))add("labor",undefined,e.rubro,"Trabajo externo",{id:e.id,date:e.completedDate??e.date,hours:e.kind==="hourly"?e.hours??null:null,amount:e.confirmedCost??e.estimatedCost??0,description:e.description},true);
  }
- return [...rows.values()].map(r=>{const remaining=Math.max(0,r.estimatedHours-r.actualHours)*(r.estimatedHours>0?r.budget/r.estimatedHours:0);return {...r,budget:round2(r.budget),actual:round2(r.actual),remaining:round2(remaining),projected:round2(Math.max(r.budget,r.actual+remaining))};});
+ return [...rows.values()].map(r=>{const remaining=Math.max(0,r.estimatedHours-r.actualHours)*(r.estimatedHours>0?r.budget/r.estimatedHours:0);return {...r,budget:round2(r.budget),actual:round2(r.actual),remaining:round2(remaining),projected:round2(pricedHours.has(r) ? r.actual + remaining : Math.max(r.budget,r.actual+remaining))};});
 }

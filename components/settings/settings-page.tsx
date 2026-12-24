@@ -349,7 +349,7 @@ const subscribeHash = (cb: () => void) => {
 
 /** Pestaña que corresponde a un ancla (#capacidad, #ind-…, #usuarios) para que los links del Dashboard lleguen. */
 function tabFromHash(hash: string): string | null {
-  if (hash === "#capacidad" || hash === "#rubros") return "rubros";
+  if (hash === "#capacidad" || hash === "#rubros") return "costs";
   if (hash.startsWith("#ind-") || hash === "#indicadores") return "indicators";
   if (hash === "#usuarios") return "users";
   if (hash === "#inflacion" || hash === "#nomenclatura") return "params";
@@ -365,7 +365,7 @@ export function SettingsPage() {
   const gerencia = session === "gerencia";
   const demoLocal = useAppStore((s) => s.demoLocal);
   const ledgerBacked = useLedgerBacked();
-  const fallback = gerencia ? "rubros" : "materials";
+  const fallback = gerencia ? "costs" : "materials";
   const tab = picked && picked.hash === hash ? picked.tab : (gerencia ? tabFromHash(hash) : null) ?? fallback;
 
   if (!gerencia) {
@@ -389,7 +389,6 @@ export function SettingsPage() {
       <PageHeader title="Configuración" subtitle={`${APP_NAME} · ${APP_SUBTITLE} · ${organizationName}`} />
       <Tabs value={tab} onValueChange={(t) => setPicked({ hash, tab: t })}>
         <TabsList aria-label="Secciones de Configuración">
-          <TabsTrigger value="rubros">Capacidad: consulta</TabsTrigger>
           <TabsTrigger value="costs">Costos</TabsTrigger>
           <TabsTrigger value="alerts">Alertas</TabsTrigger>
           <TabsTrigger value="indicators">Indicadores y cálculos</TabsTrigger>
@@ -398,10 +397,10 @@ export function SettingsPage() {
           <TabsTrigger value="data">Datos</TabsTrigger>
           {demoLocal && <TabsTrigger value="demo">Demo</TabsTrigger>}
         </TabsList>
-        <TabsContent value="rubros" className="space-y-6">
+        <TabsContent value="costs" className="space-y-6">
+          <QuoteDefaultsSettings />
           <p>La capacidad y los ajustes se administran desde Jefe de Planta → Planificación. Gerencia consulta los mismos indicadores en el Dashboard.</p>
-        </TabsContent>
-        <TabsContent value="costs" className="space-y-6"><QuoteDefaultsSettings />
+
           <FrontendProductionSettings kind="rates" />
           {ledgerBacked ? (
             <>

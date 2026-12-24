@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useAppStore } from "@/store/use-app-store";
 import { dailyHoursReviews, type HoursReview } from "@/lib/hours-review";
 import { thresholdOf } from "@/lib/plant";
-import { todayISO } from "@/lib/formatting";
+import { formatDate, todayISO } from "@/lib/formatting";
 import { createClient } from "@/lib/supabase/client";
 import { createId } from "@/lib/activity";
 import { Button } from "@/components/ui/button";
@@ -57,7 +57,7 @@ function Review({ row, reviewed }: { row: HoursReview; reviewed: boolean }) {
     if (!result.ok) setError(result.error); else {setOpen(false);setRequestId(createId("hc"));}
   };
   return <div className="rounded-lg border p-4 space-y-3">
-    <p className="text-sm">{row.date} · {row.message}</p>
+    <p className="text-sm">{formatDate(row.date)} · {row.message}</p>
     {reviewed ? <p className="text-sm text-emerald-700">Revisada: se confirmó la carga. Se volverá a revisar si cambian los datos.</p> : <div className="flex gap-2">
       <Button disabled={busy} variant="outline" onClick={()=>void run(false)}>Confirmar que está bien</Button>
       {row.entries.length > 0 && <Button disabled={busy} onClick={()=>setOpen(!open)}>Redistribuir horas</Button>}

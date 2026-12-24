@@ -3,7 +3,7 @@
 // El Cotizador y el paso "Costo presupuestado" de Nuevo proyecto la usan a través de QuoteWorkspace.
 import { useAppStore } from "@/store/use-app-store";
 import { categoryCostAt } from "@/lib/personnel";
-import { todayISO,formatCurrency } from "@/lib/formatting";
+import { formatCurrency } from "@/lib/formatting";
 import { Input,Select } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { formatNumber } from "@/lib/formatting";
@@ -36,7 +36,7 @@ interface Props {
 export function BudgetCalculator({ state, onState, result, projectType, salesPrice, priceError, onSalesPrice }: Props) {
   const set = (patch: Partial<CalcState>) => onState({ ...state, ...patch });
   const { input } = result;
-  const mixedProductiveRates=new Set(result.products.flatMap(p=>p.rubros.flatMap(r=>r.labor&&r.labor.normalHours+r.labor.overtimeHours>0?[r.labor.rate]:[]))).size>1;
+  const mixedProductiveRates = new Set(result.lines.filter((line) => line.category === "labor" && line.staffCategoryId).map((line) => line.staffCategoryId)).size > 1;
   const categories=useAppStore(s=>s.ledger.staffCategories)??[];
 
   return (
@@ -48,11 +48,14 @@ export function BudgetCalculator({ state, onState, result, projectType, salesPri
         <HelpTip label="Tarifas de la cotización">La tarifa y la jornada vigentes quedan guardadas en la cotización. Las excepciones individuales solo se utilizan al registrar horas reales.</HelpTip>
       </p>
 
+      <label className="block max-w-xs text-sm">Fecha de cotización para tarifas
+        <Input type="date" value={result.quoteDate} onChange={e => set({ quoteDate: e.target.value || undefined })} />
+      </label>
       <ProductsSection state={state} onState={set} result={result} />
 
       <Section title="Horas de personal no operario del proyecto" help="Se presupuestan una sola vez por proyecto, sin mueble ni multiplicación por cantidad de muebles.">
-        {(state.staffHours??[]).map((row,i)=>{const c=categories.find(c=>c.id===row.categoryId),cost=c?categoryCostAt(c,todayISO()):undefined;return <div key={row.categoryId} className="mb-4 grid items-end gap-3 rounded-md border border-slate-200 p-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"><label>Horas estimadas de {c?.name??"Categoría no disponible"}<Input inputMode="decimal" value={row.hours} onChange={e=>set({staffHours:state.staffHours!.map((r,j)=>i===j?{...r,hours:e.target.value}:r)})}/></label><p className="text-sm">{cost===undefined?"Sin tarifa vigente":`${formatCurrency(cost)}/h · Subtotal ${Number.isFinite(Number(row.hours.replace(",",".")))?formatCurrency(Number(row.hours.replace(",","."))*cost):"Pendiente: horas inválidas"}`}</p><Button variant="outline" onClick={()=>set({staffHours:state.staffHours!.filter((_,j)=>i!==j)})}>Quitar {c?.name}</Button></div>;})}
-        <label className="text-sm">Agregar categoría no operaria al proyecto<Select value="" onChange={e=>{if(e.target.value)set({staffHours:[...(state.staffHours??[]),{categoryId:e.target.value,hours:""}]});}}><option value="">Elegí categoría…</option>{categories.filter(c=>c.category!=="labor"&&c.active!==false&&!state.staffHours?.some(r=>r.categoryId===c.id)).map(c=><option key={c.id} value={c.id} disabled={categoryCostAt(c,todayISO())===undefined}>{c.name}{categoryCostAt(c,todayISO())===undefined?" · Sin tarifa vigente":""}</option>)}</Select></label>
+        {(state.staffHours??[]).map((row,i)=>{const c=categories.find(c=>c.id===row.categoryId),cost=c?categoryCostAt(c,result.quoteDate):undefined;return <div key={row.categoryId} className="mb-4 grid items-end gap-3 rounded-md border border-slate-200 p-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"><label>Horas estimadas de {c?.name??"Categoría no disponible"}<Input inputMode="decimal" value={row.hours} onChange={e=>set({staffHours:state.staffHours!.map((r,j)=>i===j?{...r,hours:e.target.value}:r)})}/></label><p className="text-sm">{cost===undefined?"Sin tarifa vigente":`${formatCurrency(cost)}/h · Subtotal ${Number.isFinite(Number(row.hours.replace(",",".")))?formatCurrency(Number(row.hours.replace(",","."))*cost):"Pendiente: horas inválidas"}`}</p><Button variant="outline" onClick={()=>set({staffHours:state.staffHours!.filter((_,j)=>i!==j)})}>Quitar {c?.name}</Button></div>;})}
+        <label className="text-sm">Agregar categoría no operaria al proyecto<Select value="" onChange={e=>{if(e.target.value)set({staffHours:[...(state.staffHours??[]),{categoryId:e.target.value,hours:""}]});}}><option value="">Elegí categoría…</option>{categories.filter(c=>c.category!=="labor"&&c.active!==false&&!state.staffHours?.some(r=>r.categoryId===c.id)).map(c=><option key={c.id} value={c.id} disabled={categoryCostAt(c,result.quoteDate)===undefined}>{c.name}{categoryCostAt(c,result.quoteDate)===undefined?" · Sin tarifa vigente":""}</option>)}</Select></label>
       </Section>
       {result.errors.map((error,i)=><p key={i} role="alert" className="text-sm text-red-700">{error}</p>)}
       {!result.errors.length&&<FurnitureSubtotalsTable result={result} salesPrice={salesPrice} />}

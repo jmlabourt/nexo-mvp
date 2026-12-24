@@ -10,7 +10,7 @@ import { employeeCost,employeeForSession } from "@/lib/personnel";
 import { correctInternalWork } from "@/lib/internal-work";
 import { generalAllocations } from "@/lib/frontend-work";
 import { generalState } from "@/lib/gerencia";
-import { formatNumber, todayISO } from "@/lib/formatting";
+import { formatDateTime, formatDate, formatNumber, todayISO } from "@/lib/formatting";
 import { useAppStore } from "@/store/use-app-store";
 import { useIdentity, useLedgerBacked } from "@/store/selectors";
 import { Button } from "@/components/ui/button";
@@ -150,12 +150,12 @@ function OwnHoursCorrection({ id }: { id: string }) {
   const [hours,setHours] = useState(String(row?.hours ?? ""));
   const [reason,setReason] = useState(""); const [error,setError] = useState("");
   if (!row) return null;
-  return <details className="mt-2 rounded border p-2 text-xs"><summary className="cursor-pointer">{row.date} · {row.hours} h · {row.projectId ? "Proyecto" : "Trabajo interno general"}</summary>
+  return <details className="mt-2 rounded border p-2 text-xs"><summary className="cursor-pointer">{formatDate(row.date)} · {row.hours} h · {row.projectId ? "Proyecto" : "Trabajo interno general"}</summary>
     <label className="block">Nueva fecha<Input type="date" max={todayISO()} value={date} onChange={(e) => setDate(e.target.value)} /></label>
     <label className="block">Horas reales<Input inputMode="decimal" value={hours} onChange={(e) => setHours(e.target.value)} /></label>
     <label className="block">Motivo<Input value={reason} onChange={(e) => setReason(e.target.value)} /></label>
     <Button size="sm" onClick={() => { const st=useAppStore.getState(); const r = st.recordLedger(["administracion","compras","jefe_planta"],(l,ctx) => correctInternalWork(l,st.projects,id,{ date,hours:Number(hours.replace(",",".")),reason },ctx)); setError(r.ok ? "" : r.error); }}>Guardar corrección</Button>
-    {(row.corrections ?? []).map((c,i) => <p key={i}>{c.at} · {c.by} · {c.reason}: {c.previous.date} / {c.previous.hours} h → {c.next.date} / {c.next.hours} h</p>)}
+    {(row.corrections ?? []).map((c,i) => <p key={i}>{formatDateTime(c.at)} · {c.by} · {c.reason}: {formatDate(c.previous.date)} / {c.previous.hours} h → {formatDate(c.next.date)} / {c.next.hours} h</p>)}
     {error && <p role="alert" className="text-red-700">{error}</p>}
   </details>;
 }

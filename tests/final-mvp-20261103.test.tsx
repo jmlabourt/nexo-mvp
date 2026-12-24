@@ -10,7 +10,7 @@ import { useAppStore, effectiveIdentity } from "@/store/use-app-store";
 import { configuredOperators, weeklyCapacity } from "@/lib/frontend-work";
 import { todayISO } from "@/lib/formatting";
 import { addDays, assignmentError } from "@/lib/plant";
-import { applyChange, EMPTY_STOCK, receiveStock, availableInWarehouse, availableToProject, stockTotalValue } from "@/lib/stock";
+import { stockRows, leftoverRows, applyChange, EMPTY_STOCK, receiveStock, availableInWarehouse, availableToProject, stockTotalValue } from "@/lib/stock";
 import { profitView } from "@/lib/tablero";
 import { materialNeeds } from "@/lib/purchasing";
 import { StockPage } from "@/components/stock/stock-page";
@@ -19,6 +19,7 @@ import { PersonnelView } from "@/components/operators/personnel-view";
 import { StaffCategoriesSettings } from "@/components/settings/frontend-production";
 import { GerenciaDashboard } from "@/components/gerencia/gerencia-dashboard";
 import { FurniturePanel } from "@/components/projects/furniture-panel";
+import { ProjectMaterials } from "@/components/plant/plant-materials";
 import { registerMaterialsLocal } from "@/lib/plant-materials";
 vi.mock("next/navigation",() => ({ useRouter:() => ({ push:vi.fn(),replace:vi.fn(),back:vi.fn() }),usePathname:() => "/",useSearchParams:() => new URLSearchParams() }));
 const today = todayISO(),yesterday = addDays(today,-1),tomorrow = addDays(today,1);
@@ -98,6 +99,54 @@ describe("circuitos finales del MVP",() => {
    expect(materialNeeds(st.projects,[],st.stock,today)[0]).toMatchObject({ fromDepot:5,toBuy:0 });
    const movement = st.stock.movements.find((m) => m.kind === "assign")!;
    ok(st.reverseAssignmentLocal(movement.id,"Reserva equivocada"));st = useAppStore.getState();expect(availableInWarehouse(st.stock,"m")).toBe(10);expect(st.stock.movements.at(-1)?.reversalOf).toBe(movement.id);
+ });
+ it.each([
+   {extra:0, returned:true, held:0},
+   {extra:0.5, returned:true, held:0.5},
+   {extra:0, returned:false, held:0.5},
+ ])("MDF: reserva adicional $extra, devolución $returned, saldo asignado $held", async ({extra,returned,held}) => {
+   const state = useAppStore.getState;
+   const mdf = {materialId:"mdf",materialName:"MDF de prueba",unit:"placa"};
+   // El saldo inicial de esta prueba se obtiene de 13 físicas finales + 4,5 utilizadas.
+   useAppStore.setState({currentMode:"compras",orders:[{
+     id:"oc",number:"OC-prueba",date:today,status:"sent",supplier:"Proveedor de prueba",
+     received:"no",paid:false,createdBy:"Compras",createdAt:ctx.now,
+     lines:[{...mdf,id:"line",destination:"warehouse",projectId:"",budgetLineId:"",quantity:17.5,unitCost:80000,receivedQuantity:0}],
+   }]});
+   expect(stockRows(state().stock)).toEqual([]);
+   ok(state().receiveOrder("oc",[{lineId:"line",quantity:17.5}]));
+   const parent = state().stock.lots[0];
+   if (extra) ok(state().assignStock({...mdf,projectId:"p",quantity:extra}));
+   ok(state().assignStock({...mdf,projectId:"p",quantity:5}));
+   expect(stockRows(state().stock)[0]).toMatchObject({physical:17.5,assigned:5+extra,available:12.5-extra});
+   expect(profitView(state().projects[0],state().ledger).toDate.cost).toBe(0);
+   useAppStore.setState({currentMode:"jefe_planta"});
+   const user = userEvent.setup();
+   const plant = render(<ProjectMaterials project={state().projects[0]} />);
+   await user.click(screen.getByRole("button",{name:"Registrar materiales"}));
+   await user.type(screen.getByLabelText("Consumido"),"4");
+   await user.type(screen.getByLabelText("Desperdicio"),"0,5");
+   if (returned) await user.type(screen.getByLabelText("Sobrante reutilizable"),"0,5");
+   await user.click(screen.getByRole("button",{name:"Guardar uso"}));
+   plant.unmount();
+   const {stock,projects,ledger} = state();
+   expect(profitView(projects[0],ledger).toDate.cost).toBe(360000);
+   expect(stockTotalValue(stock)+360000).toBe(17.5*80000);
+   expect(stockRows(stock)).toMatchObject([{physical:13,available:13-held,assigned:held,leftoverQty:returned?0.5:0}]);
+   expect(availableToProject(stock,"p","mdf")).toBe(held);
+   if (returned) {
+     const [child] = leftoverRows(stock);
+     expect(child).toMatchObject({assignedProjectId:null,quantity:0.5,lot:{parentLotId:parent.id,unitCost:80000,originProjectId:"p"}});
+     const movements = stock.movements.filter(m=>m.kind==="to_leftover" || m.kind==="leftover_in");
+     expect(movements).toMatchObject([
+       {kind:"to_leftover",lotId:parent.id,quantity:0.5,from:{type:"project",projectId:"p"},intoLotId:child.lot.id},
+       {kind:"leftover_in",lotId:child.lot.id,quantity:0.5,to:{type:"warehouse"},groupId:movements[0].groupId},
+     ]);
+   } else expect(leftoverRows(stock)).toEqual([]);
+   useAppStore.setState({currentMode:"compras"});
+   render(<StockPage />);
+   const cells = within(screen.getByText("MDF de prueba").closest("tr")!).getAllByRole("cell");
+   expect(cells.slice(1,4).map(c=>c.textContent)).toEqual(["13",held?"12,5":"13",held?"0,5":"0"]);
  });
  it("consume, desperdicia y devuelve sobrante sin entrega artificial; bloquea reversión comprometida",() => {
    const got = receiveStock({ materialId:"m",materialName:"Material",unit:"u",quantity:10,unitCost:100,date:today,destination:"warehouse" },ctx);

@@ -1,6 +1,6 @@
 "use client";
 import { receiptDiscrepancies } from "@/lib/purchasing";
-import { SupplierPayments } from "@/components/projects/supplier-payments";
+import { PaymentHelp, SupplierPayments } from "@/components/projects/supplier-payments";
 import { StockOrderForm } from "./stock-order-form";
 import { useConfirmedAction } from "@/store/confirmed-action";
 // Compras: Dashboard, Órdenes de compra (con precios por proveedor) y Alertas. Solo materiales: costo estimado,
@@ -133,7 +133,7 @@ export function PurchasingAlertsPage() {
   const alerts = usePurchasingAlerts();
   return (
     <div className="space-y-6">
-      <PageHeader title="Alertas de compras" subtitle="Material que se necesita en pocos días y falta pedir (Configuración → Alertas), y compras que costaron más de lo estimado." />
+      <PageHeader title="Alertas de compras" subtitle="Material que se necesita en pocos días y falta pedir según los plazos definidos por Gerencia, y compras que costaron más de lo estimado." />
       {alerts.length === 0 ? (
         <EmptyState icon={AlertTriangle} title="Sin alertas de compras" description="Cuando falte pedir algo cerca del inicio de un proyecto o una compra cueste más, aparece acá." />
       ) : (
@@ -176,6 +176,7 @@ export function OrdersPage() {
         subtitle="Borrador → Enviada al proveedor (compromiso de compra). Registrar el envío no envía correos ni solicita un pago. Recepciones parciales e historial de órdenes. La compra se convierte en costo productivo al consumir o desperdiciar."
       />
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      <details><summary className="cursor-pointer text-sm font-medium">Cómo se gestionan los pagos</summary><PaymentHelp /></details>
       {discrepancies.length>0&&<div role="alert" className="text-sm text-amber-800">{discrepancies.map(d=><p key={`${d.orderId}-${d.lineId}`}>{d.message}</p>)}</div>}
       {local&&<Button onClick={()=>setStockOpen(true)}>Nueva OC para depósito</Button>}
       <Dialog open={stockOpen} onOpenChange={setStockOpen}><DialogContent className="max-w-2xl overflow-hidden"><DialogHeader><DialogTitle>Nueva OC para depósito</DialogTitle><DialogDescription>Compras para stock general; recepción libre, sin proyecto.</DialogDescription></DialogHeader><StockOrderForm onDone={()=>setStockOpen(false)} onCancel={()=>setStockOpen(false)}/></DialogContent></Dialog>
