@@ -184,10 +184,10 @@ describe("Resultado: porcentajes, transporte, imprevistos y gasto financiero", (
   it("se ven y se ajustan los márgenes de materiales y mano de obra, transporte, imprevistos y gasto financiero", async () => {
     const user = userEvent.setup();
     render(<Harness initial={{ ...now, rubros: [] }} />);
-    const result = screen.getByRole("region", { name: "Resultado" });
+    const result = screen.getByRole("region", { name: "Costos adicionales y objetivos" });
     expect(within(result).getByLabelText("Rentabilidad objetivo de materiales")).toHaveValue("30");
     expect(within(result).getByLabelText("Rentabilidad objetivo de mano de obra")).toHaveValue("30");
-    expect(within(result).getByLabelText("Costo financiero")).toHaveValue("5");
+    expect(within(result).getByLabelText("Costo financiero (% sobre la venta)")).toHaveValue("5");
     const aside = screen.getByRole("complementary", { name: "Resumen de la cotización" });
     expect(within(aside).getByText("Rentabilidad total")).toBeInTheDocument();
     expect(within(aside).getAllByText("Rentabilidad")).toHaveLength(2);

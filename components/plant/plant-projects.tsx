@@ -10,9 +10,11 @@ import { useConfirmedAction } from "@/store/confirmed-action";
 // Jefe de planta → Proyectos (Lote 6): por producto, su estado y el contador de unidades terminadas (lo carga el
 // Jefe de planta); por rubro, horas estimadas, operarios pedidos/asignados y horas cargadas; por operario,
 // "cumplió / se pasó X h". Semáforo de entrega del proyecto. Sin importes.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ClipboardList, Minus, Plus, UserPlus } from "lucide-react";
 import type { Project, ProjectItem } from "@/types";
+import { projectInterventions } from "@/lib/project-expansion";
+import { createId } from "@/lib/activity";
 import { formatDate, formatNumber } from "@/lib/formatting";
 import { isAssignable, productRubroHours, thresholdOf, VERDICT_LABELS, type OperatorWork } from "@/lib/plant";
 import { projectProduction } from "@/lib/production";
@@ -34,48 +36,78 @@ import { allUnitsDone, deliveryDecision } from "@/lib/circuit";
 
 import { AttachmentList } from "@/components/shared/attachments";
 import { PendingAction } from "@/components/shared/data-origin";
-import { confirmHandover, handoverOf } from "@/lib/ledger";
+import { availableToHandOver, confirmHandover, handoversOf } from "@/lib/ledger";
 
-/** Entrega real al cliente (demo): la confirma el Jefe con fecha y responsable; habilita el cierre de Gerencia. */
+/** Planta confirma las unidades efectivamente entregadas, con su fecha y responsable. */
 function HandoverCard({ project }: { project: Project }) {
   const today = useToday();
-  const handover = useAppStore((s) => handoverOf(s.ledger, project.id));
+  const ledger = useAppStore((s) => s.ledger);
+  const demoLocal = useAppStore((s) => s.demoLocal);
   const record = useAppStore((s) => s.recordLedger);
   const [date, setDate] = useState(today);
   const [notes, setNotes] = useState("");
+  const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
-  if (handover) {
-    return (
-      <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-        Entregado al cliente el {formatDate(handover.date)} · responsable: {handover.by}
-        {handover.notes ? ` · ${handover.notes}` : ""}. Gerencia ya puede cerrar el proyecto.
-      </p>
-    );
-  }
+  const requestId = useRef<string | undefined>(undefined);
+  const handovers = handoversOf(ledger, project.id);
+  const available = project.items.map((item) => ({ item, quantity: availableToHandOver(handovers, item) })).filter(({ quantity }) => quantity > 0);
+  const canRecord = available.length > 0 && (demoLocal || allUnitsDone(project));
+  if (!canRecord && !handovers.length) return null;
+
   return (
-    <form
-      aria-label="Entrega real al cliente"
-      className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const r = record(["jefe_planta", "gerencia"], (l, ctx) => confirmHandover(l, project, { date, notes }, ctx));
-        setError(r.ok ? "" : r.error);
-      }}
-    >
-      <p className="font-medium text-emerald-900">Todas las unidades están terminadas. ¿Se entregó al cliente?</p>
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs font-medium text-slate-700">
-          Fecha de entrega
-          <Input className="mt-1 w-40" type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} />
-        </label>
-        <label className="min-w-48 flex-1 text-xs font-medium text-slate-700">
-          Observaciones (opcional)
-          <Input className="mt-1" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Recibió…, remito…" />
-        </label>
-        <Button type="submit" size="sm">Confirmar entrega al cliente</Button>
-      </div>
-      {error && <p role="alert" className="text-red-700">{error}</p>}
-    </form>
+    <section className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
+      <p className="font-medium text-emerald-900">Entregas al cliente</p>
+      {handovers.map((handover) => (
+        <p key={handover.id} className="text-emerald-900">
+          {formatDate(handover.date)} · {handover.by}
+          {handover.quantities
+            ? ` · ${Object.entries(handover.quantities).map(([id, quantity]) => `${quantity} × ${project.items.find((item) => item.id === id)?.name ?? id}`).join(", ")}`
+            : " · Entrega completa"}
+          {handover.notes ? ` · ${handover.notes}` : ""}
+        </p>
+      ))}
+      {canRecord && (
+        <form
+          aria-label="Entrega real al cliente"
+          className="space-y-2"
+          onChange={() => { requestId.current = undefined; }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const lines = Object.fromEntries(Object.entries(quantities)
+              .filter(([, quantity]) => quantity !== "")
+              .map(([id, quantity]) => [id, Number(quantity)]));
+            requestId.current ??= createId("ent");
+            const id = requestId.current;
+            const r = record(["jefe_planta", "gerencia"], (l, ctx, state) => {
+              const current = state.projects.find((p) => p.id === project.id);
+              if (!current) throw new Error("El proyecto ya no está disponible.");
+              return confirmHandover(l, current, { date, notes, quantities: state.demoLocal ? lines : undefined, requestId: id }, ctx);
+            });
+            setError(r.ok ? "" : r.error);
+            if (r.ok) { setQuantities({}); setNotes(""); }
+          }}
+        >
+          <div className="flex flex-wrap items-end gap-2">
+            {demoLocal && available.map(({ item, quantity }) => (
+              <label key={item.id} className="text-xs font-medium text-slate-700">
+                {item.name} · {quantity} disponibles
+                <Input className="mt-1 w-32" type="number" min={1} max={quantity} step={1} value={quantities[item.id] ?? ""} onChange={(e) => setQuantities({ ...quantities, [item.id]: e.target.value })} />
+              </label>
+            ))}
+            <label className="text-xs font-medium text-slate-700">
+              Fecha de entrega
+              <Input className="mt-1 w-40" type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} />
+            </label>
+            <label className="min-w-48 flex-1 text-xs font-medium text-slate-700">
+              Observaciones (opcional)
+              <Input className="mt-1" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Recibió…, remito…" />
+            </label>
+            <Button type="submit" size="sm">Confirmar entrega al cliente</Button>
+          </div>
+          {error && <p role="alert" className="text-red-700">{error}</p>}
+        </form>
+      )}
+    </section>
   );
 }
 
@@ -106,6 +138,9 @@ export function ProjectCard({ project: p, onAssign, todayOnly = false }: { proje
   const operators = useAppStore((s) => s.operators);
   const production = projectProduction(p);
   const ledger = useAppStore((s) => s.ledger);
+  const interventions = projectInterventions(ledger, p.id);
+  const completeIntervention = useAppStore((s) => s.completeInterventionLocal);
+  const [interventionError, setInterventionError] = useState("");
   const report = withExternalHours([p],ledger)[0];
   const rows = productRubroHours(report, assignments, thresholdOf(settings), today);
   const name = (id: string) => operators.find((o) => o.id === id)?.name ?? "Operario";
@@ -188,7 +223,26 @@ export function ProjectCard({ project: p, onAssign, todayOnly = false }: { proje
             </section>
           ))
         )}
-        {ledgerBacked && allUnitsDone(p) && !p.isClosed && <HandoverCard project={p} />}
+        {interventions.length > 0 && <section className="space-y-2 rounded-md border p-3">
+          <h3 className="font-medium">Intervenciones aprobadas</h3>
+          {interventions.map((work) => (
+            <div key={work.id} className="flex flex-wrap items-center gap-2 text-sm">
+              <span>{work.name} · {work.affectedUnits} unidades{work.unitReferences.length ? ` · ${work.unitReferences.join(", ")}` : ""}</span>
+              {p.completedInterventions?.[work.id]
+                ? <span>Terminada el {formatDate(p.completedInterventions[work.id].date)}</span>
+                : <>
+                  {work.rubros.map((r) => <Button key={r.rubro} type="button" size="sm" variant="outline"
+                    onClick={() => onAssign({ projectId: p.id, itemId: work.itemId, rubro: r.rubro, date: today, interventionId: work.id })}>Asignar {rubroLabel(r.rubro)}</Button>)}
+                  <Button type="button" size="sm" onClick={() => {
+                    const result = completeIntervention(p.id, work.id);
+                    setInterventionError(result.ok ? "" : result.error);
+                  }}>Confirmar terminada</Button>
+                </>}
+            </div>
+          ))}
+          {interventionError && <p role="alert">{interventionError}</p>}
+        </section>}
+        {ledgerBacked && !p.isClosed && <HandoverCard project={p} />}
         {!ledgerBacked && p.status === "production" && allUnitsDone(p) && !deliveryDecision(p) && (
           <section aria-label="¿Se terminó este proyecto?" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
             <p className="font-medium text-emerald-900">Todas las unidades están terminadas. ¿Se terminó este proyecto?</p>
@@ -200,14 +254,14 @@ export function ProjectCard({ project: p, onAssign, todayOnly = false }: { proje
             </div>
           </section>
         )}
-        {report.actualEntries.some((e) => e.labor && !e.itemId) && <section className="rounded border p-3 text-sm"><h3 className="font-semibold">Horas de proyecto/rubro sin atribuir a mueble</h3>{report.actualEntries.filter((e) => e.labor && !e.itemId).map((e) => <p key={e.id}>{e.date} · {e.rubro ? rubroLabel(e.rubro) : "Sin rubro"} · {formatNumber(e.labor!.hours)} h</p>)}</section>}
+        {report.actualEntries.some((e) => e.labor && !e.itemId) && <section className="rounded border p-3 text-sm"><h3 className="font-semibold">Horas de proyecto/rubro sin atribuir a mueble</h3>{report.actualEntries.filter((e) => e.labor && !e.itemId).map((e) => <p key={e.id}>{formatDate(e.date)} · {e.rubro ? rubroLabel(e.rubro) : "Sin rubro"} · {formatNumber(e.labor!.hours)} h</p>)}</section>}
         <ProjectMaterials project={p} />
       </CardContent>
     </Card>
   );
 }
 
-/** "Juan: 44 de 30 h · se pasó 14 h". */
+/** "Operario: 44 de 30 h · se pasó 14 h". */
 function OperatorChip({ name, work: o }: { name: string; work: OperatorWork }) {
   const tone = o.verdict === "over" ? "red" : o.verdict === "met" ? "green" : o.verdict === "short" ? "yellow" : "gray";
   const detail =
@@ -241,7 +295,7 @@ export function UnitsCounter({ project, item }: { project: Project; item: Projec
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex items-center gap-1.5">
-        <label htmlFor={id} className="text-xs font-medium text-slate-600">Terminadas</label>
+        <label htmlFor={id} className="text-xs font-medium text-slate-600">Unidades terminadas acumuladas</label>
         <Button size="icon" variant="outline" aria-label={`Una unidad menos de ${item.name}`} disabled={item.completedUnits <= 0} onClick={() => save(item.completedUnits - 1)}>
           <Minus />
         </Button>
@@ -284,7 +338,7 @@ function UnitsTodayCounter({ project, item }: { project: Project; item: ProjectI
     const result = await save(project.id,item.id,item.completedUnits + delta);
     setError(result.ok ? "" : result.error);if (result.ok) setUnits("");
   }}>
-    <label className="text-xs">Unidades terminadas hoy<Input className="mt-1 w-24" inputMode="numeric" value={units} onChange={(e) => setUnits(e.target.value)} /></label>
+    <label className="text-xs font-medium text-slate-600">Unidades terminadas hoy<Input className="mt-1 w-24 text-center tabular" inputMode="numeric" value={units} onChange={(e) => setUnits(e.target.value)} /></label>
     <Button size="sm" type="submit">Guardar unidades</Button>
     <span className="text-xs text-slate-500">{entries.length ? `${entries.reduce((s,h) => s+h.next-h.previous,0)} registradas hoy` : "Sin registro diario"} · {item.completedUnits}/{item.quantity} acumuladas</span>
     {error && <p role="alert" className="text-xs text-red-700">{error}</p>}

@@ -50,8 +50,8 @@ export function AssignmentsPage({ embedded = false }: { embedded?: boolean } = {
         <PageHeader title="Planificación" subtitle={subtitle} actions={newButton} />
       )}
 
-      {!embedded&&<><nav aria-label="Secciones de Planificación" className="flex flex-wrap gap-2 text-sm">{[["resumen-capacidad","Capacidad y demanda"],["calendario-asignaciones","Calendario"],["pendientes-asignar","Pendientes de asignar"],["configurar-capacidad","Capacidad y refuerzos"]].map(([id,label])=><a key={id} href={`#${id}`} className="min-h-11 rounded-md border border-slate-300 bg-white px-3 py-2 text-blue-700 hover:bg-blue-50">{label}</a>)}</nav><div id="resumen-capacidad" className="scroll-mt-20"><CapacityOverview/></div></>}
-      <div id="calendario-asignaciones" className="scroll-mt-20"><PlantCalendar operators={operators} today={today} onAssign={setDraft} /></div>
+      {!embedded&&<><nav aria-label="Secciones de Planificación" className="flex flex-wrap gap-2 text-sm">{[["pendientes-asignar","Pendientes de asignar"],["calendario-asignaciones","Calendario"],["resumen-capacidad","Capacidad y demanda"],["configurar-capacidad","Capacidad y refuerzos"]].map(([id,label])=><a key={id} href={`#${id}`} className="min-h-11 rounded-md border border-slate-300 bg-white px-3 py-2 text-blue-700 hover:bg-blue-50">{label}</a>)}</nav></>}
+      <PlantCalendar operators={operators} today={today} onAssign={setDraft}>
 
       <Card id="pendientes-asignar" className="scroll-mt-20">
         <CardHeader>
@@ -83,7 +83,9 @@ export function AssignmentsPage({ embedded = false }: { embedded?: boolean } = {
         </CardContent>
       </Card>
 
-      {!embedded&&<details id="configurar-capacidad" open className="scroll-mt-20 rounded-lg border border-slate-200 bg-white p-4"><summary className="font-semibold">Configurar capacidad y refuerzos</summary><div className="space-y-4"><BaseCapacitySettings/><FrontendProductionSettings kind="capacity"/></div></details>}
+      </PlantCalendar>
+      {!embedded && <div id="resumen-capacidad" className="scroll-mt-20"><CapacityOverview collapsible /></div>}
+      {!embedded&&<details id="configurar-capacidad" className="scroll-mt-20 rounded-lg border border-slate-200 bg-white p-4"><summary className="font-semibold">Configurar capacidad y refuerzos</summary><div className="space-y-4"><BaseCapacitySettings/><FrontendProductionSettings kind="capacity"/></div></details>}
       <AssignmentDialog draft={draft} onClose={() => setDraft(null)} />
     </div>
   );

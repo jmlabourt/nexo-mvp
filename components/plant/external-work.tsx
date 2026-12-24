@@ -4,7 +4,7 @@ import type { ExternalWork, RubroId } from "@/types";
 import { useAppStore } from "@/store/use-app-store";
 import { useIdentity, useToday } from "@/store/selectors";
 import { registerExternal, confirmExternal,completeExternal } from "@/lib/frontend-work";
-import { formatCurrency, formatNumber } from "@/lib/formatting";
+import { formatDateTime, formatDate, formatCurrency, formatNumber } from "@/lib/formatting";
 import { rubroLabel } from "@/lib/rubros";
 import { parseDecimal } from "@/lib/schemas";
 import { Button } from "@/components/ui/button";
@@ -65,11 +65,11 @@ function ExternalRow({ row, manager, project }: { row: ExternalWork; manager: bo
   const [amount,setAmount] = useState(String(row.confirmedCost ?? row.estimatedCost ?? ""));
   const [error,setError] = useState("");
   return <div className="rounded border border-slate-200 p-3 text-sm space-y-2">
-    <p><strong>{project} · {row.description}</strong> · {row.date} · {rubroLabel(row.rubro)}{row.kind === "hourly" ? ` · ${formatNumber(row.hours ?? 0)} h externas` : " · Taller tercero"}{row.supplier && ` · ${row.supplier}`}</p>
+    <p><strong>{project} · {row.description}</strong> · {formatDate(row.date)} · {rubroLabel(row.rubro)}{row.kind === "hourly" ? ` · ${formatNumber(row.hours ?? 0)} h externas` : " · Taller tercero"}{row.supplier && ` · ${row.supplier}`}</p>
     <p>{row.status==="commissioned"?"Encargado: aún no integra el costo realizado.":"Realizado"}</p>{session==="jefe_planta"&&row.status==="commissioned"&&!closed&&<form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);const r=record(["jefe_planta"],(l,ctx)=>completeExternal(l,row.id,String(f.get("completedDate")),ctx));setError(r.ok?"":r.error);}}><label>Fecha de realización<Input type="date" name="completedDate" required max={today} defaultValue={today}/></label><Button type="submit">Marcar trabajo realizado</Button></form>}
     <p>{row.confirmedCost !== undefined ? `Costo confirmado por ${row.confirmedBy}: ${formatCurrency(row.confirmedCost)}` : row.estimatedCost !== undefined ? `Estimación: ${formatCurrency(row.estimatedCost)} · Pendiente de confirmar por Gerencia` : "Costo pendiente de confirmar"}</p>
     {manager && !closed && <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (!amount.trim()) return setError("Indicá el costo definitivo."); const r = record(["gerencia"], (l,ctx,state) => { if (state.projects.find((p) => p.id === row.projectId)?.isClosed) throw new Error("El proyecto está cerrado."); return confirmExternal(l,row.id,parseDecimal(amount),ctx,reason); }); setError(r.ok ? "" : r.error); }}><label>Costo definitivo<Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>{row.confirmedCost !== undefined && <label>Motivo de corrección<Input value={reason} onChange={(e) => setReason(e.target.value)} /></label>}<Button type="submit" size="sm">{row.confirmedCost === undefined ? "Confirmar costo" : "Corregir costo"}</Button></form>}
-    {(row.costHistory ?? []).length > 0 && <details className="text-xs"><summary>Historial de confirmaciones</summary>{row.costHistory!.map((c,i) => <p key={i}>{c.at} · {c.by} · {c.previous === undefined ? "Pendiente" : formatCurrency(c.previous)} → {formatCurrency(c.next)}{c.reason && ` · ${c.reason}`}</p>)}</details>}
+    {(row.costHistory ?? []).length > 0 && <details className="text-xs"><summary>Historial de confirmaciones</summary>{row.costHistory!.map((c,i) => <p key={i}>{formatDateTime(c.at)} · {c.by} · {c.previous === undefined ? "Pendiente" : formatCurrency(c.previous)} → {formatCurrency(c.next)}{c.reason && ` · ${c.reason}`}</p>)}</details>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
   </div>;
 }

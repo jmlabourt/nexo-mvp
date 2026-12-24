@@ -109,6 +109,7 @@ export function setPaymentTerms(ledger: Ledger, terms: PaymentTerms): Ledger {
 // ── Facturación y cobros de ventas (Gerencia). Cotizado ≠ contratado ≠ facturado ≠ cobrado ──
 
 export interface SalesInvoiceInput {
+  handoverId?: string;
   dueDate?:string; condition?:string; milestoneId?:string;
   number: string;
   date: string;
@@ -129,7 +130,13 @@ export function salesInvoiceError(ledger: Pick<Ledger, "salesInvoices">, p: Pick
 export function registerSalesInvoice(ledger: Ledger, p: Project, i: SalesInvoiceInput, ctx: LedgerCtx): Ledger {
   const error = salesInvoiceError(ledger, p, i);
   if (error) throw new DomainError(error);
-  const inv: SalesInvoice = { id: createId("fv"), projectId: p.id, number: i.number.trim(), date: i.date, amount: round2(i.amount), notes: i.notes?.trim() || undefined,dueDate:i.dueDate,condition:i.condition,milestoneId:i.milestoneId, createdBy: ctx.actor, createdAt: ctx.now };
+  if (i.handoverId) {
+    const delivery = ledger.handovers.find((h) => h.id === i.handoverId && h.projectId === p.id);
+    if (!delivery || i.date < delivery.date) throw new DomainError("Elegí una entrega de este proyecto con fecha anterior o igual a la factura.");
+    const invoiced = sum(ledger.salesInvoices.filter((inv) => inv.projectId === p.id && !inv.cancelled).map((inv) => inv.amount));
+    if (sum([invoiced, i.amount]) > currentContract(p, ledger)) throw new DomainError("La factura supera el saldo por facturar del contrato vigente.");
+  }
+  const inv: SalesInvoice = { ...(i.handoverId ? { handoverId: i.handoverId } : {}), id: createId("fv"), projectId: p.id, number: i.number.trim(), date: i.date, amount: round2(i.amount), notes: i.notes?.trim() || undefined,dueDate:i.dueDate,condition:i.condition,milestoneId:i.milestoneId, createdBy: ctx.actor, createdAt: ctx.now };
   return { ...ledger, salesInvoices: [...ledger.salesInvoices, inv] };
 }
 
@@ -302,7 +309,11 @@ export function startBomDraft(ledger: Ledger, p: Project, itemId: string, ctx: L
   if (draftBom(ledger, p.id, itemId)) return ledger;
   const last = publishedBom(ledger, p.id, itemId);
   const version = (bomsOf(ledger, p.id, itemId).at(-1)?.version ?? 0) + 1;
-  const lines = (last?.lines ?? quotedMaterialsOf(p, item.name,item.id)).map((l) => ({ ...l }));
+  const quoted = quotedMaterialsOf(p, item.name, item.id);
+  const existingVersions = bomsOf(ledger, p.id, itemId).filter((bom) => bom.status === "published");
+  const additional = last ? quoted.filter((line) => p.budgetLines.some((budget) => budget.id === line.budgetLineId && budget.interventionId)
+    && !existingVersions.some((bom) => bom.lines.some((published) => published.budgetLineId === line.budgetLineId))) : [];
+  const lines = [...(last?.lines ?? quoted), ...additional].map((line) => ({ ...line }));
   const draft: BomVersion = { id: createId("bom"), projectId: p.id, itemId, version, status: "draft", lines, createdBy: ctx.actor, createdAt: ctx.now };
   return { ...ledger, boms: [...ledger.boms, draft] };
 }
@@ -357,16 +368,56 @@ export function bomChanges(ledger: Pick<Ledger, "boms">, projectId: string, item
 
 // ── Entrega real al cliente (Jefe de planta) ──
 
-export function handoverOf(ledger: Pick<Ledger, "handovers">, projectId: string): ClientHandover | null {
-  return ledger.handovers.filter((h) => h.projectId === projectId).sort((a, b) => a.date.localeCompare(b.date)).at(-1) ?? null;
+export function handoversOf(ledger: Pick<Ledger, "handovers">, projectId: string): ClientHandover[] {
+  return ledger.handovers.filter((h) => h.projectId === projectId).sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function confirmHandover(ledger: Ledger, p: Project, input: { date: string; notes?: string }, ctx: LedgerCtx): Ledger {
-  if (p.isClosed) throw new DomainError("El proyecto ya está cerrado.");
-  if (p.items.length === 0 || p.items.some((i) => i.completedUnits < i.quantity)) throw new DomainError("Para confirmar la entrega tienen que estar terminadas todas las unidades.");
-  if (!isDate(input.date)) throw new DomainError("Indicá la fecha de entrega.");
-  if (handoverOf(ledger, p.id)) throw new DomainError("La entrega ya está confirmada.");
-  const h: ClientHandover = { id: createId("ent"), projectId: p.id, date: input.date, by: ctx.actor, notes: input.notes?.trim() || undefined };
+export function deliveredUnits(handovers: ClientHandover[], item: Project["items"][number]): number {
+  if (handovers.some((h) => !h.quantities)) return item.quantity;
+  return sum(handovers.map((h) => h.quantities?.[item.id] ?? 0));
+}
+
+export function availableToHandOver(handovers: ClientHandover[], item: Project["items"][number]): number {
+  return Math.max(0, Math.min(item.completedUnits, item.quantity) - deliveredUnits(handovers, item));
+}
+
+/** Fecha de entrega completa para el cierre y la proyección financiera. */
+export function handoverOf(ledger: Pick<Ledger, "handovers">, project: Pick<Project, "id"> & Partial<Pick<Project, "items">>): ClientHandover | null {
+  const handovers = handoversOf(ledger, project.id);
+  if (handovers.some((h) => !h.quantities)) return handovers.at(-1) ?? null;
+  if (!project.items?.length || project.items.some((item) => deliveredUnits(handovers, item) < item.quantity)) return null;
+  return handovers.at(-1) ?? null;
+}
+
+export function confirmHandover(
+  ledger: Ledger,
+  p: Project,
+  input: { date: string; notes?: string; quantities?: Record<string, number>; requestId?: string },
+  ctx: LedgerCtx,
+): Ledger {
+  if (input.requestId && ledger.handovers.some((h) => h.id === input.requestId && h.projectId === p.id)) return ledger;
+  if (p.isClosed || p.status === "quotation") throw new DomainError("Solo se puede entregar un proyecto aprobado y abierto.");
+  if (handoverOf(ledger, p)) throw new DomainError("La entrega ya está confirmada.");
+  const parsed = new Date(input.date);
+  if (!isDate(input.date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== input.date || input.date > ctx.now.slice(0, 10)) {
+    throw new DomainError("Indicá una fecha de entrega válida que no sea futura.");
+  }
+  const handovers = handoversOf(ledger, p.id);
+  if (!input.quantities && p.items.some((item) => item.completedUnits < item.quantity)) {
+    throw new DomainError("Para confirmar la entrega tienen que estar terminadas todas las unidades.");
+  }
+  const quantities = input.quantities ?? Object.fromEntries(p.items
+    .map((item) => [item.id, availableToHandOver(handovers, item)] as const)
+    .filter(([, quantity]) => quantity > 0));
+  const lines = Object.entries(quantities);
+  if (!lines.length) throw new DomainError("Indicá las unidades entregadas.");
+  for (const [itemId, quantity] of lines) {
+    const item = p.items.find((candidate) => candidate.id === itemId);
+    if (!item || !Number.isInteger(quantity) || quantity <= 0 || quantity > availableToHandOver(handovers, item)) {
+      throw new DomainError("La entrega supera las unidades terminadas disponibles o incluye un mueble inválido.");
+    }
+  }
+  const h: ClientHandover = { id: input.requestId ?? createId("ent"), projectId: p.id, date: input.date, by: ctx.actor, ...(input.quantities || handovers.length ? { quantities: { ...quantities } } : {}), notes: input.notes?.trim() || undefined };
   return { ...ledger, handovers: [...ledger.handovers, h] };
 }
 
@@ -491,13 +542,13 @@ export function removeGeneralCost(ledger: Ledger, id: string): Ledger {
  * atrasada). Así se financia solo el saldo pendiente y los días realmente transcurridos, sin duplicar anticipos.
  */
 export function updatedFinancialInput(
-  p: Pick<Project, "id" | "startDate" | "dueDate" | "salesPrice" | "baseline" | "status">,
+  p: Pick<Project, "id" | "startDate" | "dueDate" | "salesPrice" | "baseline" | "status"> & Partial<Pick<Project, "items">>,
   ledger: Ledger,
   today: string,
 ): { price: number; monthlyRatePct: number; startDate: string; deliveryDate: string; daysAfterDelivery: number; schedule: Array<{ amount: number; date: string }> } {
   const price = currentContract(p, ledger);
   const terms = termsOf(ledger, p.id);
-  const handover = handoverOf(ledger, p.id);
+  const handover = handoverOf(ledger, p);
   const deliveryDate = handover?.date ?? (p.dueDate < today ? today : p.dueDate);
   const real = ledger.collections.filter((c) => c.projectId === p.id).map((c) => ({ amount: c.amount, date: c.date }));
   let collected = sum(real.map((c) => c.amount));

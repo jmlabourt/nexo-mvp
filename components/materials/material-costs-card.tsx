@@ -17,18 +17,18 @@ export function MaterialCostsCard({ project }: { project: Project }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Compra de materiales: estimado vs real</CardTitle>
+        <CardTitle>Compra de materiales: presupuesto y compras registradas</CardTitle>
         <CardDescription>
-          Estimado = cantidad × costo unitario estimado al crear el proyecto (de memoria). Real = lo facturado (órdenes de compra) y las compras directas. Que
+          Presupuestado = cantidad × costo unitario estimado al crear el proyecto (de memoria). Real = lo facturado (órdenes de compra) y las compras directas. Que
           una factura esté pagada no cambia el costo. Esto es la <strong>compra</strong>: el consumo, el desperdicio y el sobrante reutilizable están abajo.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
         <div className="grid grid-cols-3 gap-2 rounded-md bg-slate-50 p-3 tabular">
-          <span>Estimado <strong className="block text-base">{formatCurrency(costs.estimated)}</strong></span>
-          <span>Real (facturado) <strong className="block text-base">{formatCurrency(costs.real)}</strong></span>
+          <span>Presupuestado <strong className="block text-base">{formatCurrency(costs.estimated)}</strong></span>
+          <span>Facturado por proveedores y compras directas <strong className="block text-base">{formatCurrency(costs.real)}</strong></span>
           <span>
-            Diferencia en lo facturado
+            Diferencia en las compras registradas
             <strong className={cn("block text-base", costs.diff > 0 ? "text-red-700" : costs.diff < 0 ? "text-emerald-700" : "")}>{formatSignedCurrency(costs.diff)}</strong>
           </span>
         </div>
@@ -44,7 +44,7 @@ export function MaterialCostsCard({ project }: { project: Project }) {
                 <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-slate-900">{r.description}</span>
                   <span className="tabular text-slate-600">
-                    estimado {formatCurrency(r.estimated)}
+                    presupuestado {formatCurrency(r.estimated)}
                     {r.estimatedQuantity !== null && ` (${formatQty(r.estimatedQuantity, r.unit)} × ${formatCurrency(r.estimatedUnitCost)})`} · real{" "}
                     {formatCurrency(r.real)}
                     {r.real > 0 && <span className={cn("ml-1", r.diff > 0 ? "text-red-700" : "text-emerald-700")}>{formatSignedCurrency(r.diff)}</span>}

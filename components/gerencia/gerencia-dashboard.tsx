@@ -1,4 +1,5 @@
 "use client";
+import { expandedProjectAt } from "@/lib/project-expansion";
 import { CapacityOverview } from "@/components/plant/capacity-overview";
 import { rubroLabel } from "@/lib/rubros";
 import { DASHBOARD_CALCULATIONS } from "@/lib/dashboard-indicators";
@@ -28,7 +29,7 @@ import {
 } from "@/lib/gerencia";
 import { economicView, collectionsReport, ledgerAtDate, financialCostInPeriod, aggregateMargin, billingByOt, billingMonths, billingTotals, overdueSchedule, profitView } from "@/lib/tablero";
 import { prioritizeDashboardNotices, profitOverview } from "@/lib/dashboard";
-import { formatCurrency, formatNumber, formatPercent } from "@/lib/formatting";
+import { formatDate, formatCurrency, formatNumber, formatPercent } from "@/lib/formatting";
 import { useConfiguredOperators } from "@/store/selectors";
 import { useAppStore } from "@/store/use-app-store";
 import { useAlerts, useToday } from "@/store/selectors";
@@ -109,7 +110,7 @@ export function GerenciaDashboard() {
   const collections=collectionReport.collections;
   const exceptions = useAppStore((s) => s.dayExceptions);
   const sales = projects.filter((p) => generalState(p) !== "quotation" && (!approvalDate(p) || approvalDate(p)! <= cutoff));
-  const salesAtCut=sales.map(p=>({...p,actualEntries:p.actualEntries.filter(e=>e.date<=cutoff),materialUsages:p.materialUsages.filter(u=>u.date<=cutoff)}));
+  const salesAtCut=sales.map(p=>({...expandedProjectAt(p, ledger, cutoff),actualEntries:p.actualEntries.filter(e=>e.date<=cutoff),materialUsages:p.materialUsages.filter(u=>u.date<=cutoff)}));
   const otRows = billingByOt(sales, cutoffLedger);
   const totals = billingTotals(otRows);
   const months = billingMonths(projects,{ ...ledger,collections:ledger.collections.filter((r) => inPeriod(r.date,month) && r.date<=cutoff),salesInvoices:ledger.salesInvoices.filter((r) => inPeriod(r.date,month) && r.date<=cutoff),paymentTerms:ledger.paymentTerms.map((t) => ({ ...t,schedule:t.schedule.filter((r) => inPeriod(r.date,month)) })) },month.from,month.to);
@@ -167,16 +168,16 @@ export function GerenciaDashboard() {
       </div>
 
       <section data-indicators={DASHBOARD_CALCULATIONS.resumen.join(" ")} aria-label="Resumen" className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-5">
-        <Kpi label={anyPartial?"Ganancia económica acumulada (parcial)":"Ganancia económica acumulada"} value={formatCurrency(aggregate.profit)} hint={`Al ${cutoff} · todos los proyectos aprobados al corte. Margen ${formatPercent(aggregate.margin)}.`} ind="profit_views" href="#rentabilidad"/>
+        <Kpi label={anyPartial?"Ganancia económica acumulada (parcial)":"Ganancia económica acumulada"} value={formatCurrency(aggregate.profit)} hint={`Al ${formatDate(cutoff)} · todos los proyectos aprobados al corte. Margen ${formatPercent(aggregate.margin)}.`} ind="profit_views" href="#rentabilidad"/>
 
-        <Kpi label="Proyectos aprobados" value={formatCurrency(approved.reduce((s,p) => s+(p.baseline?.salesPrice ?? currentContract(p,cutoffLedger)),0))} hint={`${approved.length} proyectos · aprobaciones de ${month.label}`} ind="approved_period" href="#aprobaciones" />
-        <Kpi label="Dinero cobrado" value={formatCurrency(collections.reduce((s,c) => s+c.amount,0))} hint={`Por fecha de ingreso · ${month.label}`} ind="collected" href="#cobros-proyecto" />
-        <Kpi label="Pendiente de cobro" value={formatCurrency(totals.pendingToCollect)} hint={`Saldo contractual al ${cutoff}, facturado o no · de ${formatCurrency(totals.contracted)} acordados.`} ind="contract_balance" href="#facturacion" />
+        <Kpi label="Proyectos aprobados" value={formatCurrency(approved.reduce((s,p) => s+(p.baseline?.salesPrice ?? currentContract(p,cutoffLedger)),0))} hint={`${approved.length} proyectos · aprobaciones de ${formatDate(month.from)} al ${formatDate(month.to)}`} ind="approved_period" href="#aprobaciones" />
+        <Kpi label="Dinero cobrado" value={formatCurrency(collections.reduce((s,c) => s+c.amount,0))} hint={`Por fecha de ingreso · ${formatDate(month.from)} al ${formatDate(month.to)}`} ind="collected" href="#cobros-proyecto" />
+        <Kpi label="Pendiente de cobro" value={formatCurrency(totals.pendingToCollect)} hint={`Saldo contractual al ${formatDate(cutoff)}, facturado o no · de ${formatCurrency(totals.contracted)} acordados.`} ind="contract_balance" href="#facturacion" />
         <Kpi
           label={anyPartial ? "Rentabilidad total al corte (parcial)" : "Rentabilidad total"}
           value={formatPercent(aggregate.margin)}
           tone={(aggregate.margin ?? 0) < 0 ? "red" : undefined}
-          hint={`Al ${cutoff}: Σ ganancias ${formatCurrency(aggregate.profit)} / Σ contratos.`}
+          hint={`Al ${formatDate(cutoff)}: Σ ganancias ${formatCurrency(aggregate.profit)} / Σ contratos.`}
           ind="margin_aggregate"
           href="#rentabilidad"
         />
@@ -200,15 +201,15 @@ export function GerenciaDashboard() {
       )}
 
       <Section id="aprobaciones" title="Proyectos aprobados en el período">
-        <p>Aprobaciones entre {month.from} y {cutoff}; esta cohorte es diferente de la ganancia acumulada al corte.</p><Table><THead><TR><TH>Proyecto</TH><TH>Fecha de aprobación</TH><TH>Importe aprobado</TH></TR></THead><TBody>{approved.map(p=><TR key={p.id}><TD><Link href={`/projects/${p.id}`}>{p.code}</Link></TD><TD>{approvalDate(p)}</TD><TD>{formatCurrency(p.baseline?.salesPrice??currentContract(p,cutoffLedger))}</TD></TR>)}<TR><TD>Total</TD><TD/><TD>{formatCurrency(approved.reduce((s,p)=>s+(p.baseline?.salesPrice??currentContract(p,cutoffLedger)),0))}</TD></TR></TBody></Table>
+        <p>Aprobaciones entre {formatDate(month.from)} y {formatDate(cutoff)}; esta cohorte es diferente de la ganancia acumulada al corte.</p><Table><THead><TR><TH>Proyecto</TH><TH>Fecha de aprobación</TH><TH>Importe aprobado</TH></TR></THead><TBody>{approved.map(p=><TR key={p.id}><TD><Link href={`/projects/${p.id}`}>{p.code}</Link></TD><TD>{formatDate(approvalDate(p))}</TD><TD>{formatCurrency(p.baseline?.salesPrice??currentContract(p,cutoffLedger))}</TD></TR>)}<TR><TD>Total</TD><TD/><TD>{formatCurrency(approved.reduce((s,p)=>s+(p.baseline?.salesPrice??currentContract(p,cutoffLedger)),0))}</TD></TR></TBody></Table>
       </Section>
       <Section id="cobros-proyecto" title="Dinero cobrado por proyecto" open>
-        <p className="mb-2 text-xs">Cobros efectivos entre {month.from} y {cutoff}; ganancia económica acumulada al {cutoff}. Incluye proyectos con cobros en el rango aunque su aprobación sea posterior al corte. En esos casos no se calcula ganancia al corte. Son métricas separadas.</p>
-        <Table><THead><TR><TH>Proyecto</TH><TH>Cliente</TH><TH>Cobrado en el rango</TH><TH>Ganancia económica acumulada al {cutoff}</TH></TR></THead><TBody>{collectionReport.rows.map(({project:p,view,collected})=><TR key={p.id}><TD><Link href={`/projects/${p.id}?tab=billing`}>{p.code}</Link></TD><TD>{p.client}</TD><TD>{formatCurrency(collected)}</TD><TD>{view?<>{formatCurrency(view.toDate.profit)} · {view.toDate.partial?"parcial":"final"}</>:"— · Sin aprobación registrada al corte; ganancia no calculable"}</TD></TR>)}<TR className="font-semibold"><TD>Total</TD><TD/><TD>{formatCurrency(collections.reduce((s,c)=>s+c.amount,0))}</TD><TD>{formatCurrency(aggregate.profit)}</TD></TR></TBody></Table>
+        <p className="mb-2 text-xs">Cobros efectivos entre {formatDate(month.from)} y {formatDate(cutoff)}; ganancia económica acumulada al {formatDate(cutoff)}. Incluye proyectos con cobros en el rango aunque su aprobación sea posterior al corte. En esos casos no se calcula ganancia al corte. Son métricas separadas.</p>
+        <Table><THead><TR><TH>Proyecto</TH><TH>Cliente</TH><TH>Cobrado en el rango</TH><TH>Ganancia económica acumulada al {formatDate(cutoff)}</TH></TR></THead><TBody>{collectionReport.rows.map(({project:p,view,collected})=><TR key={p.id}><TD><Link href={`/projects/${p.id}?tab=billing`}>{p.code}</Link></TD><TD>{p.client}</TD><TD>{formatCurrency(collected)}</TD><TD>{view?<>{formatCurrency(view.toDate.profit)} · {view.toDate.partial?"parcial":"final"}</>:"— · Sin aprobación registrada al corte; ganancia no calculable"}</TD></TR>)}<TR className="font-semibold"><TD>Total</TD><TD/><TD>{formatCurrency(collections.reduce((s,c)=>s+c.amount,0))}</TD><TD>{formatCurrency(aggregate.profit)}</TD></TR></TBody></Table>
       </Section>
-      <Section id="caja" title="Resultado de caja registrado del período" open><p>{month.from} al {cutoff}: cobros efectivos {formatCurrency(cash.collected)} − pagos efectivos registrados {formatCurrency(cash.paid)} = <strong>{formatCurrency(cash.result)}</strong>.</p><p className="text-xs">Solo movimientos de cobros y pagos registrados en Blerp, por fecha efectiva. Solicitudes y e-cheqs emitidos no son débitos. Los costos generales de Configuración son informativos y no están asignados a proyectos ni acreditan pagos; tampoco hay pagos salariales capturados. No representa dinero en el banco ni una caja completa si faltan movimientos.</p></Section>
-      <p className="text-xs text-slate-500">Desvíos acumulados hasta el {cutoff}; referencia cotizada completa. Las fechas del filtro seleccionan cobros y aprobaciones; saldos y rentabilidad se calculan al corte.</p>
-      <ProductionDeviations projects={sales.map((p) => ({ ...p,actualEntries:p.actualEntries.filter((e) => e.date <= cutoff),materialUsages:p.materialUsages.filter((u) => u.date <= cutoff) }))} ledger={cutoffLedger} />
+      <Section id="caja" title="Resultado de caja registrado del período" open><p>{formatDate(month.from)} al {formatDate(cutoff)}: cobros efectivos {formatCurrency(cash.collected)} − pagos efectivos registrados {formatCurrency(cash.paid)} = <strong>{formatCurrency(cash.result)}</strong>.</p><p className="text-xs">Solo movimientos de cobros y pagos registrados en Blerp, por fecha efectiva. Solicitudes y e-cheqs emitidos no son débitos. Los costos generales de Configuración son informativos y no están asignados a proyectos ni acreditan pagos; tampoco hay pagos salariales capturados. No representa dinero en el banco ni una caja completa si faltan movimientos.</p></Section>
+      <p className="text-xs text-slate-500">Desvíos acumulados hasta el {formatDate(cutoff)}; referencia cotizada aprobada al corte. Las fechas del filtro seleccionan cobros y aprobaciones; saldos y rentabilidad se calculan al corte.</p>
+      <ProductionDeviations projects={salesAtCut} ledger={cutoffLedger} />
       <div data-indicators="external_work"><p className="text-xs text-slate-500">Trabajos externos: estado operativo a hoy, independiente de Desde/Hasta.</p><ExternalWorkSection /></div>
       <Section id="facturacion" title="Facturación y cobros" ind="billing_project">
         <div className="space-y-4">
@@ -224,7 +225,7 @@ export function GerenciaDashboard() {
             <TBody>
               {months.map((m) => (
                 <TR key={m.key} className={m.key === month.from.slice(0,7) ? "bg-slate-50 font-medium" : undefined}>
-                  <TD>{m.label}</TD>
+                  <TD>{m.key.split("-").reverse().join("/")}</TD>
                   <TD className="text-right tabular">{formatCurrency(m.planned)}</TD>
                   <TD className="text-right tabular">{formatCurrency(m.invoiced)}</TD>
                   <TD className="text-right tabular">{formatCurrency(m.collected)}</TD>
@@ -270,7 +271,7 @@ export function GerenciaDashboard() {
       </Section>
 
       <Section id="rentabilidad" title="Rentabilidad por proyecto" ind="profit_views">
-        <p>Ganancia económica acumulada al {cutoff}: <strong>{formatCurrency(aggregate.profit)}</strong>. Todos los proyectos aprobados al corte, aunque no se hayan aprobado ni cobrado dentro del rango. No es ganancia del mes ni caja.</p>
+        <p>Ganancia económica acumulada al {formatDate(cutoff)}: <strong>{formatCurrency(aggregate.profit)}</strong>. Todos los proyectos aprobados al corte, aunque no se hayan aprobado ni cobrado dentro del rango. No es ganancia del mes ni caja.</p>
         <button type="button" className="mb-3 text-xs text-blue-700" onClick={() => setProfitTable(!profitTable)}>{profitTable ? "Ver gráfico" : "Ver como tabla"}</button>
         {!profitTable ? <div className="mb-4 space-y-3" role="img" aria-label="Rentabilidad estimada y real registrada por proyecto, parcial mientras esté abierto">
           {profits.map(({ project,view }) => <div key={project.id} className="text-xs"><Link href={`/projects/${project.id}`} className="font-medium text-blue-700">{project.code}</Link>{[{ label:"Estimada aprobada",value:view.budgeted?.margin },{ label:view.toDate.partial ? "Hasta hoy (parcial)" : "Real final",value:view.toDate.margin }].map((r) => <div key={r.label} className="mt-1 flex items-center gap-2"><span className="w-36 shrink-0">{r.label}</span><div className="w-full max-w-72 h-2 bg-slate-100 rounded"><div className={r.value != null && r.value < 0 ? "bg-red-500 h-2 rounded" : r.label === "Estimada aprobada" ? "bg-blue-300 h-2 rounded" : "bg-blue-700 h-2 rounded"} style={{ width:`${Math.min(100,Math.abs(r.value ?? 0))}%` }} /></div><span>{r.value == null ? "Sin base" : formatPercent(r.value)}</span></div>)}</div>)}
@@ -279,7 +280,7 @@ export function GerenciaDashboard() {
             <TR>
               <TH>Proyecto</TH>
               <TH className="text-right">Presupuestada</TH>
-              <TH className="text-right">Ganancia y margen al {cutoff}</TH>
+              <TH className="text-right">Ganancia y margen al {formatDate(cutoff)}</TH>
               <TH className="text-right">Final</TH>
             </TR>
           </THead>
@@ -319,7 +320,7 @@ export function GerenciaDashboard() {
                 </TD>
               </TR>
             ))}
-            <TR className="font-semibold"><TD>Total al {cutoff}</TD><TD/><TD>{formatCurrency(aggregate.profit)} · {formatPercent(aggregate.margin)}</TD><TD/></TR>
+            <TR className="font-semibold"><TD>Total al {formatDate(cutoff)}</TD><TD/><TD>{formatCurrency(aggregate.profit)} · {formatPercent(aggregate.margin)}</TD><TD/></TR>
           </TBody>
         </Table>}
         {overview.causes.length > 0 && (
@@ -345,7 +346,7 @@ export function GerenciaDashboard() {
       <Section id="costos" title="Costos y horas" ind="actual_cost">
         <p className="mb-3 text-sm font-medium">Subtotal del período (desperdicios + otros gastos directos + costo financiero): {formatCurrency(periodCostSubtotal)}</p>
         <div className="space-y-4">
-          <p className="text-xs text-slate-500">Detalle acumulado al {cutoff}. El subtotal anterior corresponde al período seleccionado. Las subfilas de rubros desglosan mano de obra y no se suman nuevamente.</p>
+          <p className="text-xs text-slate-500">Detalle acumulado al {formatDate(cutoff)}. El subtotal anterior corresponde al período seleccionado. Las subfilas de rubros desglosan mano de obra y no se suman nuevamente.</p>
           <Table>
             <THead>
               <TR>

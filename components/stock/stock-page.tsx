@@ -86,10 +86,10 @@ export function StockPage({ material, lot, tab, basePath = "/stock" }: { materia
                 <THead>
                   <TR>
                     <TH>Material</TH>
-                    <TH className="text-right">Físico</TH>
+                    <TH className="text-right"><span title="Físico = Disponible + Asignado">Físico</span></TH>
                     <TH className="text-right">Disponible</TH>
                     <TH className="text-right">Asignado a proyectos</TH>
-                    <TH className="text-right">Sobrantes</TH>
+                    <TH className="text-right text-slate-500">De los cuales, sobrantes<span className="block text-xs font-normal">Incluidos en el físico, libres o asignados</span></TH>
                     <TH><span className="sr-only">Detalle</span></TH>
                   </TR>
                 </THead>
@@ -101,9 +101,10 @@ export function StockPage({ material, lot, tab, basePath = "/stock" }: { materia
                         <TD className="text-right tabular">{formatNumber(r.physical,3)}</TD>
                         <TD className="text-right tabular font-medium">{formatNumber(r.available,3)}</TD>
                         <TD className="text-right tabular">{formatNumber(r.assigned,3)}</TD>
-                        <TD className="text-right tabular">{r.leftoverQty > 0 ? formatNumber(r.leftoverQty,3) : <span className="text-slate-300">0</span>}</TD>
+                        <TD className="text-right tabular text-slate-500">{r.leftoverQty > 0 ? formatNumber(r.leftoverQty,3) : <span className="text-slate-300">0</span>}</TD>
                         <TD>
                           {canAssign && <Button size="sm" variant="outline" disabled={r.available <= EPS} onClick={() => setStockAction({ kind:"assign",target:{ materialId:r.materialId,materialName:r.name,unit:r.unit,max:r.available } })}>Asignar a proyecto</Button>}
+                          {canAssign && r.available <= EPS && <span className="block text-xs text-slate-500">No hay stock disponible</span>}
                           {canAssign && <details className="text-xs mt-2"><summary>Asignaciones</summary>{stock.movements.filter((m) => m.kind === "assign" && stock.lots.some((l) => l.id === m.lotId && l.materialId === r.materialId && l.unit === r.unit)).map((m) => <p key={m.id}>{formatDate(m.date)} · {m.to.type === "project" ? projectCode(projects,m.to.projectId) : ""} · {formatQty(m.quantity,r.unit)}{stock.movements.some((n) => n.reversalOf === m.id) ? " · Revertida" : local && <Button size="sm" variant="ghost" onClick={() => { setUndo(m.id);setReason("");setError(""); }}>Revertir asignación</Button>}</p>)}</details>}
                         </TD>
                       </TR>

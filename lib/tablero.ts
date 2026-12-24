@@ -1,3 +1,4 @@
+import { expandedProjectAt, projectInterventions } from "./project-expansion";
 // ─────────────────────────────────────────────────────────────
 // Gerencia (demo integral): facturación por OT y por mes, rentabilidad presupuestada / hasta hoy / final y
 // condiciones de cierre. Funciones puras sobre los proyectos y el ledger (lib/ledger.ts).
@@ -14,7 +15,7 @@ import { dailyHoursReviews } from "./hours-review";
 import type { Threshold } from "./plant";
 import { approvalDate, externalCost, pendingExternal, weeklyCapacity, configuredOperators } from "./frontend-work";
 import { inProduction } from "./plant-materials";
-import { actualCostToDate, projectEconomics, categoryVariance,staffCostRecords, type ProjectEconomics } from "./calculations";
+import { actualCostToDate, missingMaterialCost, MISSING_MATERIAL_COST, projectEconomics, categoryVariance,staffCostRecords, type ProjectEconomics } from "./calculations";
 import { financialCost } from "./financial";
 import { accruedFinancialInput, billingStatus, currentContract, handoverOf, staffHoursCost, termsOf } from "./ledger";
 import { capacityHours, generalState, inPeriod, loadByRubro, monthsBetween } from "./gerencia";
@@ -117,10 +118,12 @@ export function billingTotals(rows: BillingOtRow[]): BillingTotals {
 
 // ── Costos pendientes y cierre ──
 
-/** Costos que todavía pueden llegar: OC con material de este proyecto sin la factura del proveedor. */
+/** Costos pendientes detectables a partir del presupuesto, los registros reales y las OCs. */
 export function pendingCosts(project: Project, orders: PurchaseOrder[]): string[] {
   const open = orders.filter((o) => o.status !== "invoiced" && o.lines.some((l) => l.projectId === project.id));
-  return open.map((o) => `${o.number} (${o.supplier}) sin factura del proveedor`);
+  const warnings = open.map((o) => `${o.number} (${o.supplier}) sin factura del proveedor`);
+  if (missingMaterialCost(project)) warnings.push(MISSING_MATERIAL_COST);
+  return warnings;
 }
 
 export interface CloseCheck {
@@ -138,7 +141,9 @@ export function closeCheck(project: Project, ledger: Ledger, stock: StockState, 
   const missing = project.items.filter((i) => i.completedUnits < i.quantity);
   if (project.items.length === 0) blockers.push("El proyecto no tiene muebles.");
   if (missing.length) blockers.push(`Faltan unidades terminadas: ${missing.map((i) => `${i.name} ${i.completedUnits}/${i.quantity}`).join(", ")}.`);
-  if (!handoverOf(ledger, project.id)) blockers.push("El Jefe de planta todavía no confirmó la entrega real al cliente.");
+  const pendingWork = projectInterventions(ledger, project.id).filter((work) => !project.completedInterventions?.[work.id]);
+  if (pendingWork.length) blockers.push(`Intervenciones pendientes de confirmar: ${pendingWork.map((work) => work.name).join(", ")}.`);
+  if (!handoverOf(ledger, project)) blockers.push("El Jefe de planta todavía no confirmó la entrega real al cliente.");
   const producing = deliveries.filter((d) => d.projectId === project.id && !d.closedAt && inProduction(d) > 1e-9);
   if (producing.length) blockers.push(`Hay material en producción sin rendir: ${producing.map((d) => d.materialName).join(", ")}. El Jefe lo rinde en el cierre del día.`);
   const open = unresolvedMaterial(stock, project.id);
@@ -168,7 +173,7 @@ export interface ProfitView {
 export function profitView(project: Project, ledger: Ledger, asOf?: string): ProfitView {
   // A cutoff applies to every cost source, not only financing. This is a read-only projection.
   if (asOf) {
-    project = { ...project, actualEntries: project.actualEntries.filter((e) => e.date <= asOf), materialUsages: project.materialUsages.filter((u) => u.date <= asOf), isClosed: project.isClosed && (!project.closedAt || project.closedAt.slice(0,10) <= asOf) };
+    project = { ...expandedProjectAt(project, ledger, asOf), actualEntries: project.actualEntries.filter((e) => e.date <= asOf), materialUsages: project.materialUsages.filter((u) => u.date <= asOf), isClosed: project.isClosed && (!project.closedAt || project.closedAt.slice(0,10) <= asOf) };
     ledger = ledgerAtDate(ledger, asOf);
   }
   const b = project.baseline;
@@ -181,7 +186,8 @@ export function profitView(project: Project, ledger: Ledger, asOf?: string): Pro
   const cost = round2(actualCostToDate(project) + staffHoursCost(ledger, project.id) + externalCost(ledger, project.id) + additionalFinance);
   const closure = closureOf(ledger, project.id);
   const missingStaffRate=staffCostRecords(project.id,ledger).some(h=>h.amount===null);
-  const complete = !missingStaffRate && project.isClosed && !!closure && closure.pendingCosts.length === 0 && pendingExternal(ledger, project.id).length === 0;
+  const missingMaterials = missingMaterialCost(project);
+  const complete = !missingMaterials && !missingStaffRate && project.isClosed && !!closure && closure.pendingCosts.length === 0 && pendingExternal(ledger, project.id).length === 0;
   const toDate = { contract, cost, profit: round2(contract - cost), margin: pct(contract - cost, contract), partial: !complete || contract<=0 };
   const finalReason = !project.isClosed
     ? "No calculable: el proyecto sigue abierto."
@@ -189,6 +195,8 @@ export function profitView(project: Project, ledger: Ledger, asOf?: string): Pro
       ? "No calculable: cierre histórico sin validación de costos registrada."
     : missingStaffRate
       ? "No calculable: faltan tarifas históricas en horas no operarias."
+    : missingMaterials
+      ? `No calculable: ${MISSING_MATERIAL_COST}`
     : !complete
       ? "No calculable: se cerró con costos pendientes."
       : contract > 0
@@ -288,8 +296,8 @@ export function financialCostInPeriod(projects: Project[], ledger: Ledger, from:
 /** El costo usado en el margen de la ficha y el mostrado en Proyectos tienen el mismo alcance. */
 export function economicView(project:Project,ledger:Ledger,asOf:string,originalEcon:ProjectEconomics=projectEconomics(project)) {
  const result=profitView(project,ledger,asOf);
- const cutoffProject={...project,purchaseEntries:project.purchaseEntries.filter(e=>e.date<=asOf),actualEntries:project.actualEntries.filter(e=>e.date<=asOf),materialUsages:project.materialUsages.filter(u=>u.date<=asOf)};
- const cutoffLedger=ledgerAtDate(ledger,asOf),base=projectEconomics(cutoffProject,cutoffLedger);
+ const cutoffProject={...expandedProjectAt(project,ledger,asOf),purchaseEntries:project.purchaseEntries.filter(e=>e.date<=asOf),actualEntries:project.actualEntries.filter(e=>e.date<=asOf),materialUsages:project.materialUsages.filter(u=>u.date<=asOf)};
+ const cutoffLedger=ledgerAtDate(ledger,asOf),base=projectEconomics({ ...cutoffProject, salesPrice: project.status === "quotation" ? cutoffProject.salesPrice : result.toDate.contract },cutoffLedger);
  const ownHours=staffHoursCost(cutoffLedger,project.id),external=externalCost(cutoffLedger,project.id);
  const recordedFinance=cutoffProject.actualEntries.filter(e=>e.category==="financial").reduce((sum,e)=>sum+e.amount,0);
  const financialCost=round2(recordedFinance+Math.max(0,result.toDate.cost-actualCostToDate(cutoffProject)-ownHours-external));

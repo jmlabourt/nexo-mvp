@@ -4,10 +4,9 @@
 import { useAppStore } from "@/store/use-app-store";
 import { laborCostDetails,staffCostRecords } from "@/lib/calculations";
 import { ledgerAtDate } from "@/lib/tablero";
-import { todayISO,formatCurrency } from "@/lib/formatting";
 import type { Project } from "@/types";
 import { hoursRows } from "@/lib/gerencia";
-import { formatNumber } from "@/lib/formatting";
+import { formatDate, todayISO, formatCurrency, formatNumber } from "@/lib/formatting";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { IndicatorTip } from "@/components/shared/data-origin";
@@ -61,8 +60,8 @@ export function HoursTab({ project }: { project: Project }) {
           </CardContent>
         </Card>
       ))}
-      <p className="text-xs text-slate-500 lg:col-span-2">Las horas de producción las cargan los operarios en Mi día y las controla el Jefe de planta. Un desvío negativo en un mueble sin terminar no es un ahorro: falta trabajo.</p>
+      <p className="text-xs text-slate-500 lg:col-span-2">Las horas de producción las cargan los operarios en Mi día y las controla el Jefe de planta. Negativo = menor utilización registrada; en proyectos abiertos es una diferencia parcial, no ahorro.</p>
     </div>
-    <Card className="mt-4"><CardHeader><CardTitle>Horas no operarias del proyecto por categoría</CardTitle></CardHeader><CardContent><p className="mb-2 text-sm">No son ejecución productiva ni avance de muebles. Costo y tarifa histórica de cada registro, hasta {todayISO()}.</p><Table><THead><TR><TH>Categoría</TH><TH>Horas cotizadas</TH><TH>Horas reales</TH><TH>Costo real</TH></TR></THead><TBody>{staff.map(d=><TR key={d.key}><TD>{d.name}</TD><TD>{d.estimatedHours===0&&d.budget>0?"Sin base de horas identificada":h(d.estimatedHours)}</TD><TD>{h(d.actualHours)}</TD><TD>{formatCurrency(d.actual)}</TD></TR>)}</TBody></Table>{records.map(r=><p key={r.id} className="text-xs">{r.date} · {r.name} · {r.task} · {r.hours===null?"Asignación monetaria, sin horas productivas":h(r.hours)} · {r.amount===null?"Costo pendiente: falta tarifa histórica":formatCurrency(r.amount)} · Origen {r.id}</p>)}</CardContent></Card></>
+    <Card className="mt-4"><CardHeader><CardTitle>Horas no operarias del proyecto por categoría</CardTitle></CardHeader><CardContent><p className="mb-2 text-sm">No son ejecución productiva ni avance de muebles. Costo y tarifa histórica de cada registro, hasta {formatDate(todayISO())}.</p><Table><THead><TR><TH>Categoría</TH><TH>Horas presupuestadas</TH><TH>Horas reales</TH><TH>Costo real</TH></TR></THead><TBody>{staff.map(d=><TR key={d.key}><TD>{d.name}</TD><TD>{d.estimatedHours===0&&d.budget>0?"Sin base de horas identificada":h(d.estimatedHours)}</TD><TD>{h(d.actualHours)}</TD><TD>{formatCurrency(d.actual)}</TD></TR>)}</TBody></Table>{records.map(r=><p key={r.id} className="text-xs">{formatDate(r.date)} · {r.name} · {r.task} · {r.hours===null?"Asignación monetaria, sin horas productivas":h(r.hours)} · {r.amount===null?"Costo pendiente: falta tarifa histórica":formatCurrency(r.amount)} · Origen {r.id}</p>)}</CardContent></Card></>
   );
 }

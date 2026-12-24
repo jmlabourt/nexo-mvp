@@ -36,7 +36,7 @@ describe("flujo compartido entre vistas frontend", () => {
     await user.selectOptions(screen.getByLabelText("Proyecto"),"other");
     await user.selectOptions(screen.getByLabelText("Rubro"),"carpinteria_madera");
     await user.type(screen.getByLabelText("Horas reales"),"6");
-    await user.click(screen.getByRole("button",{ name:"Registrar ejecución real" }));
+    await user.click(screen.getByRole("button",{ name:"Guardar mis horas" }));
     const result = useAppStore.getState();
     expect(result.assignments).toEqual([assignment]);
     expect(result.projects.find((p) => p.id === "p")?.actualEntries).toHaveLength(0);

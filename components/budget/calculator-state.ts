@@ -27,7 +27,7 @@ import { productInputError, type ProductInput } from "@/lib/production";
 import { CATEGORY_LABELS, DEFAULT_FINANCIAL_PCT, HOUR_CATEGORIES } from "@/lib/constants";
 import { formatCurrency, formatNumber, formatWorkingDays } from "@/lib/formatting";
 import { rubroDef } from "@/lib/rubros";
-import { categoryCostAt } from "@/lib/personnel";
+import { categoryCostAt, categoryRateAt } from "@/lib/personnel";
 import { todayISO } from "@/lib/formatting";
 import { parseDecimal } from "@/lib/schemas";
 
@@ -62,6 +62,7 @@ export interface RubroRow {
  */
 export interface ProductRubroRow {
   staffCategoryId?: string;
+  additionalLabor?: Array<{ categoryId: string; hours: string }>;
   staffHours?: Array<{ rateId: string; name: string; category: "design" | "admin"; hours: string; hourlyCost: number }>;
   key: string;
   rubro: RubroId;
@@ -81,6 +82,7 @@ export interface ProductRow {
 }
 
 export interface CalcState {
+  quoteDate?: string;
   staffHours?: Array<{categoryId:string;hours:string}>;
   /** Muebles: cada uno con sus rubros (horas, operarios, materiales, diseño y administración). */
   products: ProductRow[];
@@ -202,7 +204,8 @@ const rubroHasExtras = (r: ProductRubroRow) =>
   (r.materials ?? []).some((m) => m.name.trim() && n(m.quantity) > 0) || n(r.designHours ?? "") > 0 || n(r.adminHours ?? "") > 0 || (r.staffHours ?? []).some((h) => n(h.hours) > 0);
 
 /** Rubro con horas de operarios escritas: es mano de obra del mueble (y lo que el Jefe de planta asigna). */
-const hasLaborHours = (r: ProductRubroRow) => r.hours.trim() !== "";
+const hasLaborHours = (r: ProductRubroRow) => r.hours.trim() !== "" || !!r.additionalLabor?.length;
+const totalLaborHours = (r: ProductRubroRow) => n(r.hours) + (r.additionalLabor ?? []).reduce((hours, row) => hours + n(row.hours), 0);
 
 /** Un mueble vacío (sin nombre ni nada cargado) no cuenta: es la tarjeta que la pantalla ofrece para empezar. */
 const isBlankProduct = (p: ProductRow) => !p.name.trim() && p.rubros.every((r) => !hasLaborHours(r) && !rubroHasExtras(r));
@@ -215,7 +218,7 @@ const toProductInput = (p: ProductRow, index: number): ProductInput => ({
   quotationKey:p.key,
   name: productLabel(p, index),
   quantity: p.quantity.trim() ? Number(p.quantity.trim().replace(",", ".")) : NaN,
-  rubros: p.rubros.filter(hasLaborHours).map((r) => ({ rubro: r.rubro, hours: n(r.hours), workers: r.workers.trim() ? Number(r.workers.trim()) : NaN })),
+  rubros: p.rubros.filter(hasLaborHours).map((r) => ({ rubro: r.rubro, hours: totalLaborHours(r), workers: r.workers.trim() ? Number(r.workers.trim()) : NaN })),
 });
 
 /** Problema de una fila de mueble (null = bien o vacía). La pantalla lo muestra al lado del mueble. */
@@ -268,7 +271,7 @@ function productQuoteRubros(s: Pick<CalcState, "products">): Array<{ productKey:
     const product = `${input.name.trim()} × ${input.quantity}`;
     return row.rubros
       .filter((r) => hasLaborHours(r) || rubroHasExtras(r))
-      .map((r) => {
+      .flatMap((r) => {
         const [labor] = hasLaborHours(r) ? productLaborRubros([{ ...input, rubros: input.rubros.filter((x) => x.rubro === r.rubro) }]) : [];
         const quote: QuoteRubro = {
           staffCategoryId:r.staffCategoryId,
@@ -277,14 +280,24 @@ function productQuoteRubros(s: Pick<CalcState, "products">): Array<{ productKey:
           productKey:row.key,
           materials: (r.materials ?? []).map(materialRowToQuote),
           workers: labor?.workers ?? 0,
-          hoursPerWorker: labor?.hoursPerWorker ?? 0,
-          ...(labor ? { totalHours: labor.totalHours } : {}),
+          hoursPerWorker: labor ? n(r.hours) / labor.workers : 0,
+          ...(labor ? { totalHours: n(r.hours) } : {}),
           designHours: n(r.designHours ?? ""),
           adminHours: n(r.adminHours ?? ""),
           staffHours: (r.staffHours ?? []).map((h) => ({ ...h,hours:n(h.hours) })),
           amount: 0,
         };
-        return { productKey: row.key, rubroKey: r.key, quote };
+        const additional = (r.additionalLabor ?? []).map(({ categoryId, hours }) => ({
+          ...quote,
+          staffCategoryId: categoryId,
+          materials: [],
+          designHours: 0,
+          adminHours: 0,
+          staffHours: [],
+          totalHours: n(hours),
+          hoursPerWorker: quote.workers ? n(hours) / quote.workers : 0,
+        }));
+        return [quote, ...additional].map((quote) => ({ productKey: row.key, rubroKey: r.key, quote }));
       });
   });
 }
@@ -332,6 +345,7 @@ export interface ProductResult {
 }
 
 export interface CalculatorResult {
+  quoteDate: string;
   input: QuoteInput;
   rubros: RubroResult[];
   /** Muebles válidos con su costo (la mano de obra presupuestada es la suma de estos). */
@@ -363,7 +377,7 @@ export interface CalculatorResult {
 export function computeCalculator(state: CalcState, projectType: string, ctx: CalculatorContext): CalculatorResult {
   const input = calcStateToInput(state, ctx);
   const errors=quotationHoursErrors(state,ctx);
-  const date=ctx.quoteDate??todayISO();
+  const date=ctx.quoteDate ?? state.quoteDate ?? todayISO();
   const configured=ctx.staffCategories?.filter(c=>c.active!==false&&c.category==="labor"&&categoryCostAt(c,date)!==undefined)??[];
   const rates = ratesByCategory(ctx.rates);
   const schedule = workSchedule(input.rubros, input.hoursPerDay, input.deadlineDays);
@@ -381,17 +395,25 @@ export function computeCalculator(state: CalcState, projectType: string, ctx: Ca
           })
         : null;
     const lines = rubroLines(r, labor, { rates:ownRates, overtimeMultiplier: input.overtimeMultiplier, hoursPerDay: input.hoursPerDay });
-    const captured=selected?lines.map(l=>l.category==="labor"?{...l,staffCategoryId:selected.id,staffCategoryName:selected.name,rateQuotedOn:date,rateValidFrom:selected.rates?.filter(r=>r.validFrom<=date).sort((a,b)=>a.validFrom.localeCompare(b.validFrom)||a.at.localeCompare(b.at)).at(-1)?.validFrom}:l):lines;
+    const captured=selected?lines.map(l=>l.category==="labor"?{...l,staffCategoryId:selected.id,staffCategoryName:selected.name,rateQuotedOn:date,rateValidFrom:categoryRateAt(selected, date)?.validFrom}:l):lines;
     return { rubro: r.rubro, labor, lines:captured, total: totalOfLines(captured) };
   });
   // Primero los rubros del proyecto (importes); después cada rubro de cada mueble, en el mismo orden que la cotización.
   const rubros: RubroResult[] = state.rubros.map((row, i) => ({ key: row.key, ...quoted[i] }));
   const parts = productQuoteRubros(state);
   const products: ProductResult[] = validRows(state).map(({ row, index }) => {
-    const mine = parts.flatMap((x, j) => {
-      if (x.productKey !== row.key) return [];
-      const q = quoted[state.rubros.length + j];
-      return [{ key: x.rubroKey, rubro: x.quote.rubro, labor: q.labor, lines: q.lines, total: q.total }];
+    const mine = row.rubros.flatMap((r) => {
+      const matches = parts.flatMap((part, j) => part.productKey === row.key && part.rubroKey === r.key
+        ? [quoted[state.rubros.length + j]] : []);
+      if (!matches.length) return [];
+      const laborParts = matches.flatMap((part) => part.labor ? [part.labor] : []);
+      const first = laborParts[0];
+      const labor = first ? {
+        ...first,
+        normalHours: laborParts.reduce((sum, part) => sum + part.normalHours, 0),
+        overtimeHours: laborParts.reduce((sum, part) => sum + part.overtimeHours, 0),
+      } : null;
+      return [{ key: r.key, rubro: r.rubro, labor, lines: matches.flatMap((part) => part.lines), total: round2(matches.reduce((sum, part) => sum + part.total, 0)) }];
     });
     const input = toProductInput(row, index);
     return { key: row.key, name: input.name, quantity: input.quantity, rubros: mine, total: round2(mine.reduce((s, r) => s + r.total, 0)) };
@@ -399,7 +421,7 @@ export function computeCalculator(state: CalcState, projectType: string, ctx: Ca
   const staffLines:BudgetLineInput[]=(state.staffHours??[]).flatMap(row=>{
     const category=ctx.staffCategories?.find(c=>c.id===row.categoryId&&c.active!==false&&c.category!=="labor"),cost=category?categoryCostAt(category,date):undefined;
     if(!category||cost===undefined||!(n(row.hours)>0))return [];
-    return [{category:category.category,staffCategoryId:category.id,staffCategoryName:category.name,hourRateId:category.id,rateQuotedOn:date,rateValidFrom:category.rates?.filter(r=>r.validFrom<=date).sort((a,b)=>a.validFrom.localeCompare(b.validFrom)||a.at.localeCompare(b.at)).at(-1)?.validFrom,description:category.name,quantity:n(row.hours),unit:"h",unitCost:cost,hourType:"normal",notes:"Trabajo no operario del proyecto completo. Tarifa vigente congelada al cotizar."}];
+    return [{category:category.category,staffCategoryId:category.id,staffCategoryName:category.name,hourRateId:category.id,rateQuotedOn:date,rateValidFrom:categoryRateAt(category, date)?.validFrom,description:category.name,quantity:n(row.hours),unit:"h",unitCost:cost,hourType:"normal",notes:"Trabajo no operario del proyecto completo. Tarifa vigente congelada al cotizar."}];
   });
   const rubroLinesAll = [...quoted.flatMap((r) => r.lines),...staffLines];
   const withAdjustments = [...rubroLinesAll, ...adjustmentLines(rubroLinesAll, toAdjustments(state.safetyMargins))];
@@ -424,6 +446,7 @@ export function computeCalculator(state: CalcState, projectType: string, ctx: Ca
   });
   return {
     input,
+    quoteDate: date,
     errors,staffCategories:ctx.staffCategories,
     rubros,
     products,
@@ -528,12 +551,24 @@ export function quoteActionBlocker(calc: CalculatorResult, salesPrice: number, o
 
 /** Validación previa al total: texto inválido nunca se convierte silenciosamente en horas cero. */
 export function quotationHoursErrors(state:CalcState,ctx:CalculatorContext):string[]{
- const errors:string[]=[],date=ctx.quoteDate??todayISO();
+ const errors:string[]=[],date=ctx.quoteDate ?? state.quoteDate ?? todayISO();
  const valid=(text:string,label:string)=>{if(text.trim()&&(!Number.isFinite(parseDecimal(text))||parseDecimal(text)<0||parseDecimal(text)>1000000))errors.push(`${label}: ingresá horas numéricas entre 0 y 1.000.000, con coma o punto decimal.`);};
  const productive=ctx.staffCategories?.filter(c=>c.active!==false&&c.category==="labor"&&categoryCostAt(c,date)!==undefined)??[];
  for(const product of state.products)for(const row of product.rubros){
   valid(row.hours,"Horas productivas");valid(row.designHours??"","Horas de diseño históricas");valid(row.adminHours??"","Horas administrativas históricas");for(const h of row.staffHours??[])valid(h.hours,h.name);
-  if(n(row.hours)>0&&ctx.staffCategories!==undefined){const id=row.staffCategoryId??(productive.length===1?productive[0].id:undefined);if(!productive.some(c=>c.id===id))errors.push("Elegí una categoría productiva con tarifa vigente para cada rubro con horas.");}
+  const seen = new Set<string>();
+  if (n(row.hours) > 0 && ctx.staffCategories !== undefined) {
+    const id = row.staffCategoryId ?? (productive.length === 1 ? productive[0].id : "");
+    if (!productive.some((category) => category.id === id)) errors.push("Elegí una categoría productiva con tarifa vigente para cada rubro con horas.");
+    seen.add(id);
+  }
+  for (const additional of row.additionalLabor ?? []) {
+    valid(additional.hours, "Horas productivas adicionales");
+    if (!(n(additional.hours) > 0)) errors.push("Indicá las horas de la categoría productiva adicional.");
+    if (!productive.some((category) => category.id === additional.categoryId)) errors.push("Elegí una categoría productiva con tarifa vigente para cada rubro con horas.");
+    if (seen.has(additional.categoryId)) errors.push("Cada categoría productiva se carga una vez por rubro y mueble.");
+    seen.add(additional.categoryId);
+  }
  }
  const seen=new Set<string>();
  for(const row of state.staffHours??[]){if(!row.hours.trim())errors.push("Completá las horas estimadas no operarias; indicá 0 si no se requieren.");valid(row.hours,"Horas no operarias");if(seen.has(row.categoryId))errors.push("Cada categoría no operaria se presupuesta una sola vez por proyecto.");seen.add(row.categoryId);const c=ctx.staffCategories?.find(c=>c.id===row.categoryId&&c.active!==false&&c.category!=="labor");if(!c||categoryCostAt(c,date)===undefined)errors.push("Seleccioná una categoría no operaria con tarifa vigente.");}

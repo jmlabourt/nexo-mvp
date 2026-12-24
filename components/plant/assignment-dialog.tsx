@@ -9,6 +9,7 @@ import { createId } from "@/lib/activity";
 import type { RubroId, WorkAssignment } from "@/types";
 import { activeOperators } from "@/lib/operators";
 import { formatDate, formatNumber } from "@/lib/formatting";
+import { budgetOptions } from "@/lib/budget-work";
 import { isAssignable } from "@/lib/plant";
 import { calendarCell, operatorWorkdays } from "@/lib/schedule";
 import { rubroLabel } from "@/lib/rubros";
@@ -21,7 +22,7 @@ import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-export type AssignmentDraft = Partial<Pick<WorkAssignment, "id" | "projectId" | "itemId" | "rubro" | "operatorId" | "date" | "plannedHours" | "hourKind">>;
+export type AssignmentDraft = Partial<Pick<WorkAssignment, "id" | "projectId" | "itemId" | "rubro" | "operatorId" | "date" | "plannedHours" | "hourKind" | "interventionId" | "budgetCategoryId">>;
 
 export function AssignmentDialog({ draft, onClose }: { draft: AssignmentDraft | null; onClose: () => void }) {
   return (
@@ -53,6 +54,12 @@ function AssignmentForm({ draft, onClose }: { draft: AssignmentDraft; onClose: (
   const rubros = item?.rubros ?? project?.items.flatMap((i) => i.rubros).filter((r, i, all) => all.findIndex((x) => x.rubro === r.rubro) === i) ?? [];
   const [rubro, setRubro] = useState<RubroId | "">(draft.rubro ?? "");
   const chosenRubro = rubros.some((r) => r.rubro === rubro) ? rubro : (rubros[0]?.rubro ?? "");
+  const interventionId = draft.interventionId && draft.projectId === projectId && draft.itemId === item?.id && draft.rubro === chosenRubro ? draft.interventionId : undefined;
+  const options = local && project && chosenRubro && hourKind === "labor"
+    ? budgetOptions(project.budgetLines, { itemId: item?.id, rubro: chosenRubro, interventionId }) : new Map<string,string>();
+  const [choice, setChoice] = useState(draft.budgetCategoryId === null ? "additional" : draft.budgetCategoryId ?? "");
+  const selected = choice === "additional" || options.has(choice) ? choice : options.size === 1 ? [...options.keys()][0] : "";
+  const budgetCategoryId = !options.size ? undefined : selected === "additional" ? null : selected || undefined;
   const need = item?.rubros.find((r) => r.rubro === chosenRubro);
   const [picked, setPicked] = useState<string[]>(draft.operatorId ? [draft.operatorId] : []);
   const [from, setFrom] = useState(draft.date ?? "");
@@ -93,7 +100,7 @@ function AssignmentForm({ draft, onClose }: { draft: AssignmentDraft; onClose: (
     if (picked.length === 0) return setError("Elegí al menos un operario.");
     if (total === 0) return setError(editing ? "Elegí el día." : "Elegí desde y hasta qué día: en ese rango no hay días laborales de esas personas.");
     if(picked.some(id=>!operators.find(o=>o.id===id)?.enabledRubros?.includes(chosenRubro)))return setError("Una persona elegida no está habilitada para este rubro; revisá la selección.");
-    const inputs=picked.flatMap(operatorId=>daysFor(operatorId).map(date=>({projectId,itemId:item?.id,rubro:chosenRubro,operatorId,date,plannedHours:parseDecimal(hours),overloadReason:overloadReason.trim()||undefined,hourKind:session==="gerencia"?hourKind:"labor" as const})));
+    const inputs=picked.flatMap(operatorId=>daysFor(operatorId).map(date=>({projectId,itemId:item?.id,rubro:chosenRubro,interventionId,budgetCategoryId,operatorId,date,plannedHours:parseDecimal(hours),overloadReason:overloadReason.trim()||undefined,hourKind:session==="gerencia"?hourKind:"labor" as const})));
     setSaving(true);
     const r=editing ? await saveAssignment({...inputs[0],id:draft.id})
       : local ? await saveBatch(batchId,inputs)
@@ -112,7 +119,7 @@ function AssignmentForm({ draft, onClose }: { draft: AssignmentDraft; onClose: (
       <form onSubmit={save} noValidate className="space-y-4">
         {session === "gerencia" && <Field label="Tipo de trabajo" htmlFor="as-kind"><Select id="as-kind" value={hourKind} onChange={e=>setHourKind(e.target.value as typeof hourKind)}><option value="labor">Producción</option><option value="design">Diseño</option><option value="admin">Administración</option></Select></Field>}
         <Field label="Proyecto" htmlFor="as-project">
-          <Select id="as-project" value={projectId} onChange={(e) => { setProjectId(e.target.value);const p=projects.find(p=>p.id===e.target.value);setItemId(p?.items.length===1?p.items[0].id:""); }}>
+          <Select id="as-project" value={projectId} onChange={(e) => { setChoice(""); setProjectId(e.target.value);const p=projects.find(p=>p.id===e.target.value);setItemId(p?.items.length===1?p.items[0].id:""); }}>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.code} · {p.name}</option>
             ))}
@@ -120,7 +127,7 @@ function AssignmentForm({ draft, onClose }: { draft: AssignmentDraft; onClose: (
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Mueble (opcional)" htmlFor="as-item">
-            <Select id="as-item" value={item?.id ?? ""} onChange={(e) => setItemId(e.target.value)}>
+            <Select id="as-item" value={item?.id ?? ""} onChange={(e) => { setChoice(""); setItemId(e.target.value); }}>
               <option value="">Proyecto y rubro, sin mueble</option>
               {(project?.items ?? []).map((i) => (
                 <option key={i.id} value={i.id}>{i.name} × {i.quantity}</option>
@@ -128,13 +135,20 @@ function AssignmentForm({ draft, onClose }: { draft: AssignmentDraft; onClose: (
             </Select>
           </Field>
           <Field label="Rubro" htmlFor="as-rubro">
-            <Select id="as-rubro" value={chosenRubro} onChange={(e) => setRubro(e.target.value as RubroId)}>
+            <Select id="as-rubro" value={chosenRubro} onChange={(e) => { setChoice(""); setRubro(e.target.value as RubroId); }}>
               {rubros.map((r) => (
                 <option key={r.rubro} value={r.rubro}>{rubroLabel(r.rubro)}</option>
               ))}
             </Select>
           </Field>
         </div>
+        {options.size > 0 && <Field label="Categoría presupuestada" htmlFor="as-budget">
+          <Select id="as-budget" required value={selected} onChange={e => setChoice(e.target.value)}>
+            <option value="">Elegí la categoría del trabajo</option>
+            {[...options].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            <option value="additional">Trabajo adicional fuera del presupuesto</option>
+          </Select>
+        </Field>}
         {project && materialsOf(project) && materialsOf(project) !== "complete" && (
           <p role="status" className="rounded-md bg-amber-50 p-2 text-xs text-amber-900">
             Materiales del proyecto: {MATERIALS_STATE_LABELS[materialsOf(project) ?? "none"].toLowerCase()}. Podés asignar igual; avisale a Compras si hace falta.

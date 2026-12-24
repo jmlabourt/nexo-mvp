@@ -63,6 +63,7 @@ export type AlertLevel = "info" | "warning" | "critical";
 export type EconomicHealth = "no_data" | "healthy" | "attention" | "risk";
 
 export interface BudgetLine {
+  interventionId?: string;
   staffCategoryId?: string;
   staffCategoryName?: string;
   rateValidFrom?: string;
@@ -228,6 +229,7 @@ export interface PurchaseEntry {
 }
 
 export interface MaterialUsageEntry {
+  interventionId?: string;
   id: string;
   projectId: string;
   materialId: string;
@@ -260,6 +262,9 @@ export interface LaborDetail {
 }
 
 export interface ActualEntry {
+  /** Categoría cotizada. null identifica trabajo adicional y undefined un vínculo sin especificar. */
+  budgetCategoryId?: string | null;
+  interventionId?: string;
   /** Rectificación monetaria explícita de otro costo; nunca material físico ni horas. */
   costAdjustment?: {
     originId:string; eventId:string; kind:"correction"|"reduction"|"cancellation";
@@ -269,8 +274,8 @@ export interface ActualEntry {
   categoryId?: string;
   corrections?: Array<{
     id?: string; sourceEntryId?: string; hourlyCost?: number;
-    previous: { date: string; projectId: string; itemId?: string; rubro?: RubroId; hours: number; amount: number; assignmentId?: string };
-    next: { date: string; projectId: string; itemId?: string; rubro?: RubroId; hours: number; amount: number; assignmentId?: string };
+    previous: { date: string; projectId: string; itemId?: string; rubro?: RubroId; hours: number; amount: number; assignmentId?: string; budgetCategoryId?: string | null };
+    next: { date: string; projectId: string; itemId?: string; rubro?: RubroId; hours: number; amount: number; assignmentId?: string; budgetCategoryId?: string | null };
     allocations?: Array<{ entryId:string;projectId:string;assignmentId:string;itemId?:string;rubro:RubroId;date:string;hours:number;amount:number }>;
     reason: string; by: string; at: string;
   }>;
@@ -308,6 +313,9 @@ export interface OtherCostValue {
  * se prevén. Sin importes.
  */
 export interface WorkAssignment {
+  /** Categoría cotizada. null identifica trabajo adicional y undefined un vínculo sin especificar. */
+  budgetCategoryId?: string | null;
+  interventionId?: string;
   overloadReason?: string;
   /** Identidad del alta múltiple local para reintentos sin duplicaciones. */
   batchId?: string;
@@ -361,6 +369,7 @@ export interface QuotationParameters {
 }
 
 export interface Project {
+  completedInterventions?: Record<string, { date: string; by: string; at: string }>;
   productionDecision?:{date:string;reason:string;by:string;at:string};
   procurementNotifiedAt?:string;
   quotationParameters?: QuotationParameters;
@@ -851,6 +860,7 @@ export interface CommercialRejection {
 
 /** Factura de venta emitida al cliente (la registra Administración). Facturado ≠ cobrado. */
 export interface SalesInvoice {
+  handoverId?: string;
   dueDate?:string;
   condition?:string;
   milestoneId?:string;
@@ -895,7 +905,26 @@ export interface SupplierPayment {
 }
 
 /** Cambio del monto contratado vigente (Administración, con motivo). El monto original aprobado no se pisa. */
+export interface ProjectIntervention {
+  id: string;
+  itemId: string;
+  name: string;
+  affectedUnits: number;
+  unitReferences: string[];
+  rubros: ProductRubro[];
+  lines: BudgetLine[];
+}
+
+export interface ApprovedExpansion {
+  originalApprovedOn?: string;
+  reference: string;
+  approvedOn: string;
+  addedUnits: Record<string, number>;
+  interventions: ProjectIntervention[];
+}
+
 export interface ContractRevision {
+  expansion?: ApprovedExpansion;
   id: string;
   projectId: string;
   previous: number;
@@ -954,6 +983,8 @@ export interface ClientHandover {
   projectId: string;
   date: string;
   by: string;
+  /** Cantidades entregadas por ítem. Una entrega histórica sin cantidades cubría el proyecto completo. */
+  quantities?: Record<string, number>;
   notes?: string;
 }
 

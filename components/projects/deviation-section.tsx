@@ -1,13 +1,12 @@
 "use client";
 import { useAppStore } from "@/store/use-app-store";
 import { ledgerAtDate } from "@/lib/tablero";
-import { todayISO } from "@/lib/formatting";
 import { laborCostDetails } from "@/lib/calculations";
 import type { ProjectEconomics } from "@/lib/calculations";
 import type { AlertSettings } from "@/types";
 import { CATEGORY_LABELS } from "@/lib/constants";
 import { categoryAlertLevel } from "@/lib/alerts";
-import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "@/lib/formatting";
+import { formatDate, todayISO, formatCurrency, formatSignedCurrency, formatSignedPercent } from "@/lib/formatting";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +36,7 @@ export function DeviationSection({ econ, settings, completed, project }: { econ:
         <CardDescription>
           {completed
             ? "Costo presupuestado vs. costo real final, en las categorías de reporte."
-            : "Costo presupuestado vs. costo real hasta hoy, en las categorías de reporte. El proyectado considera cantidades pendientes identificables y nunca baja del presupuesto ni del costo real."}
+            : "Costo presupuestado vs. costo real hasta hoy, en las categorías de reporte. La mano de obra con categoría presupuestada suma el costo real y las horas pendientes a valor cotizado."}
         </CardDescription>
       </CardHeader>
       {pendingClosed&&<p className="px-4 pb-2 text-xs text-amber-800">Cerrado con costos pendientes de validar. Los importes registrados son parciales; no hay proyección final validada.</p>}
@@ -64,8 +63,8 @@ export function DeviationSection({ econ, settings, completed, project }: { econ:
             return (
               <TR key={c.category}>
                 <TD className="font-medium text-slate-900">{CATEGORY_LABELS[c.category]}
-                 {details.some(d=>d.category===c.category)&&<details className="text-xs font-normal"><summary>Detalle por categoría y origen</summary>{details.filter(d=>d.category===c.category).map(d=><div key={d.key} className="py-1"><strong>{d.name}</strong> · Cotizado {formatCurrency(d.budget)} · Real {formatCurrency(d.actual)} · Pendiente identificable {formatCurrency(d.remaining)} · Proyectado {formatCurrency(d.projected)}{d.sources.map((source,i)=><p key={`${source.id}-${i}`}>{source.date} · {source.description} · {source.hours===null?"Distribución monetaria / importe":`${source.hours} h`} · {formatCurrency(source.amount)} · Origen {source.id}</p>)}</div>)}</details>}
-                 {project&&project.actualEntries.some(e=>isOtherCost(e)&&otherCostGroup(project,e.id).value.category===c.category)&&<details className="text-xs font-normal"><summary>Origen en Otros costos</summary>{project.actualEntries.filter(isOtherCost).filter(e=>otherCostGroup(project,e.id).value.category===c.category).map(e=>{const v=otherCostGroup(project,e.id).value;return <p key={e.id}>{v.date} · {v.description} · {formatCurrency(v.amount)} · {e.createdBy} · {e.id}</p>;})}<a className="text-blue-700 underline" href={`/projects/${project.id}?tab=costs`}>Abrir Otros costos</a></details>}</TD>
+                 {details.some(d=>d.category===c.category)&&<details className="text-xs font-normal"><summary>Detalle por categoría y origen</summary>{details.filter(d=>d.category===c.category).map(d=><div key={d.key} className="py-1"><strong>{d.name}</strong> · Presupuestado {formatCurrency(d.budget)} · Real {formatCurrency(d.actual)} · {d.estimatedHours > 0 ? "Costo presupuestado pendiente de ejecutar" : "Sin horas presupuestadas identificables · Pendiente identificado"} {formatCurrency(d.remaining)} · Proyectado {formatCurrency(d.projected)}{d.sources.map((source,i)=><p key={`${source.id}-${i}`}>{formatDate(source.date)} · {source.description} · {source.hours===null?"Distribución monetaria / importe":`${source.hours} h`} · {formatCurrency(source.amount)} · Origen {source.id}</p>)}</div>)}</details>}
+                 {project&&project.actualEntries.some(e=>isOtherCost(e)&&otherCostGroup(project,e.id).value.category===c.category)&&<details className="text-xs font-normal"><summary>Origen en Otros costos</summary>{project.actualEntries.filter(isOtherCost).filter(e=>otherCostGroup(project,e.id).value.category===c.category).map(e=>{const v=otherCostGroup(project,e.id).value;return <p key={e.id}>{formatDate(v.date)} · {v.description} · {formatCurrency(v.amount)} · {e.createdBy} · {e.id}</p>;})}<a className="text-blue-700 underline" href={`/projects/${project.id}?tab=costs`}>Abrir Otros costos</a></details>}</TD>
                 <TD className="text-right tabular">{formatCurrency(c.budget)}</TD>
                 <TD className="text-right tabular">{formatCurrency(c.actual)}</TD>
                 {!completed && <TD className="text-right tabular">{pendingClosed?"Pendiente de validar":formatCurrency(c.projected)}</TD>}

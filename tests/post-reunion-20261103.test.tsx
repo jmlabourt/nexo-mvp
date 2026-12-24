@@ -128,6 +128,7 @@ describe("Cotización → BOM → OC → stock → Planta → Gerencia, sin retr
 describe("Formularios operativos reales en jsdom",()=>{
  it("solicita y registra un pago por clic, sin botón de aprobación gerencial",async()=>{
   const user=userEvent.setup();mode("compras");render(<SupplierPayments/>);
+  await user.click(screen.getByText("Solicitar pago",{selector:"summary"}));
   await user.type(screen.getByLabelText("Importe solicitado"),"200");await user.type(screen.getByLabelText("Motivo del pago"),"Obligación de prueba");await user.click(screen.getByRole("button",{name:"Solicitar pago"}));expect(st().ledger.paymentRequests).toHaveLength(1);cleanup();
   mode("administracion");render(<SupplierPayments/>);await user.click(screen.getByText("Registrar pago efectivo",{selector:"summary"}));await user.type(screen.getByLabelText("Comprobante / referencia"),"BANCO-1");await user.click(screen.getByRole("button",{name:"Registrar pago efectivo"}));expect(st().ledger.supplierPayments).toHaveLength(1);expect(st().ledger.supplierPayments[0].amount).toBe(200);
  });

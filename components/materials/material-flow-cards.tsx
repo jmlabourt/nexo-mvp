@@ -43,7 +43,7 @@ export function MaterialFlowCards({ project }: { project: Project }) {
           <Cell label="Desperdiciado" value={t.wasted} hint="Es costo; no se reutiliza" tone="cost" />
           <Cell label="Recuperado" value={t.recovered} hint="Volvió al stock o quedó de sobrante" />
           <Cell label="Transferido" value={t.transferredOut} hint="Pasó a otros proyectos" />
-          <Cell label="Asignado sin usar" value={t.held} hint="Hay que darle destino al cerrar" />
+          <Cell label="Reservado, sin usar" value={t.held} hint="Hay que darle destino al cerrar" />
         </div>
         {(t.fromStock > 0 || t.transferredIn > 0 || t.returned > 0) && (
           <p className="mt-3 text-xs text-slate-500">

@@ -149,7 +149,7 @@ describe("alerta única y pendientes por sesión", () => {
     expect(alerts).toHaveLength(1);
     expect(alerts[0].title).toBe("Diseño aumentó materiales: +2 placa de Placa MDF 18 mm en Mesa");
     expect(alerts[0].impactAmount).toBe(50_000);
-    expect(alerts[0].action).toMatch(/Compras → Necesidades/);
+    expect(alerts[0].action).toMatch(/Compras → Por comprar/);
     // Aunque los costos reales todavía no cambiaron, el aumento no queda oculto.
     expect(designed.purchaseEntries).toHaveLength(0);
   });

@@ -133,7 +133,7 @@ export function BudgetTab({ project }: { project: Project }) {
                 <span className="tabular">{formatCurrencyOrDash(profitOrNull(project.salesPrice, total))}</span>
               </div>
               <div className="flex justify-between font-semibold">
-                <span>Rentabilidad esperada</span>
+                <span>Rentabilidad esperada{project.status !== "quotation" && " sobre contrato original"}</span>
                 <span className="tabular">{formatPercent(marginPercent(project.salesPrice - total, project.salesPrice))}</span>
               </div>
             </CardContent>

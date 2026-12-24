@@ -1,4 +1,5 @@
 "use client";
+import { projectInterventions } from "@/lib/project-expansion";
 // Jefe de planta → Avance de proyectos: material en planta, "Entregar material" y "Cierre del día"
 // (docs/PLANTA_MATERIALES.md). Solo cantidades: el Jefe nunca ve ni manda costos.
 // Jefe de planta → Avance de proyectos: material en planta, "Entregar material" y "Cierre del día"
@@ -92,6 +93,9 @@ function DirectUsageForm({ project, onDone }: { project: Project; onDone: () => 
   const [waste, setWaste] = useState("");
   const [leftover, setLeftover] = useState("");
   const [itemId, setItemId] = useState(project.items[0]?.id ?? "");
+  const [interventionId, setInterventionId] = useState("");
+  const ledger = useAppStore((s) => s.ledger);
+  const interventions = projectInterventions(ledger, project.id).filter((work) => work.itemId === itemId);
   const [operatorId, setOperatorId] = useState("");
   const [error, setError] = useState("");
 
@@ -107,6 +111,7 @@ function DirectUsageForm({ project, onDone }: { project: Project; onDone: () => 
     const r = await directUsage({
       projectId: project.id,
       itemId,
+      interventionId: interventionId || undefined,
       operatorId: operatorId || undefined,
       materialId,
       quantity: q,
@@ -115,7 +120,6 @@ function DirectUsageForm({ project, onDone }: { project: Project; onDone: () => 
       consumed: c,
       waste: w,
       leftover: l,
-      units: project.items.map((i) => ({ itemId: i.id, units: i.completedUnits })),
     });
     if (!r.ok) return setError(r.error);
     onDone();
@@ -148,10 +152,16 @@ function DirectUsageForm({ project, onDone }: { project: Project; onDone: () => 
             </fieldset>
           )}
           <Field label="Producto" htmlFor="du-item">
-            <Select id="du-item" value={itemId} onChange={(e) => setItemId(e.target.value)}>
+            <Select id="du-item" value={itemId} onChange={(e) => { setItemId(e.target.value); setInterventionId(""); }}>
               {project.items.map((i) => <option key={i.id} value={i.id}>{i.name} × {i.quantity}</option>)}
             </Select>
           </Field>
+          {interventions.length > 0 && <Field label="Intervención" htmlFor="du-work">
+            <Select id="du-work" value={interventionId} onChange={(e) => setInterventionId(e.target.value)}>
+              <option value="">Sin intervención identificada</option>
+              {interventions.map((work) => <option key={work.id} value={work.id}>{work.name}</option>)}
+            </Select>
+          </Field>}
           <Field label="Consumido" htmlFor="du-consumed">
             <Input id="du-consumed" inputMode="decimal" value={consumed} onChange={(e) => setConsumed(e.target.value)} />
           </Field>

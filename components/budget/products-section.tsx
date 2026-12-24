@@ -57,6 +57,7 @@ export function ProductsSection({ state, onState, result }: { state: CalcState; 
 
               {p.rubros.map((r) => (
                 <RubroSection
+                  quoteDate={result.quoteDate}
                   key={r.key}
                   row={r}
                   owner={label}

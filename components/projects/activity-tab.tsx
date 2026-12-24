@@ -38,7 +38,12 @@ export function ActivityTab({ project }: { project: Project }) {
               >
                 <Icon className="size-3.5" />
               </span>
-              <p className="text-sm text-slate-800">{e.message}</p>
+              {/^Registro de materiales materials_[a-z0-9]+$/i.test(e.message) ? (
+                <details className="text-sm text-slate-800">
+                  <summary>Registro de materiales (n.º {e.message.slice(-6)})</summary>
+                  <code>{e.message}</code>
+                </details>
+              ) : <p className="text-sm text-slate-800">{e.message}</p>}
               <p className="text-xs text-slate-500">
                 {e.actor} · {formatDateTime(e.at)}
               </p>

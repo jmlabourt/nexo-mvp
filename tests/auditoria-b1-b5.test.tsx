@@ -75,7 +75,7 @@ describe("B1 — todas las rutas internas valorizan con Personal", () => {
   render(<FlexibleWork operator={op} onSaved={done} />);
   await user.selectOptions(screen.getByLabelText("Proyecto"),"p");
   await user.selectOptions(screen.getByLabelText("Rubro"),"carpinteria_madera");
-  await user.type(screen.getByLabelText("Horas reales"),"1");await user.click(screen.getByRole("button",{ name:"Registrar ejecución real" }));
+  await user.type(screen.getByLabelText("Horas reales"),"1");await user.click(screen.getByRole("button",{ name:"Guardar mis horas" }));
   expect(useAppStore.getState().projects[0].actualEntries.map((e) => e.amount)).toEqual([100,100,100]);
  });
 });
@@ -186,7 +186,7 @@ describe("B4 — capacidad explícita y misma fuente para Gerencia/Planta", () =
  it("las dos vistas muestran pendiente sin asignar rubros al personal heredado", () => {
   const original={ ...op,enabledRubros:undefined };useAppStore.setState({ operators:[original],ledger:{ ...ledger(),personnel:[] } });
   render(<GerenciaDashboard />);expect(screen.getAllByText(/pendiente de configuración/i).length).toBeGreaterThan(0);cleanup();
-  render(<PlantCalendar operators={[original]} today={day} onAssign={vi.fn()} />);expect(screen.getByText(/Capacidad por rubro pendiente de configuración/)).toBeInTheDocument();
+  render(<PlantCalendar operators={[original]} today={day} onAssign={vi.fn()} />);expect(screen.getByText(/1 persona sin rubros habilitados/)).toBeInTheDocument();
   expect(useAppStore.getState().operators[0].enabledRubros).toBeUndefined();
  });
 });

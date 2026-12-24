@@ -10,8 +10,14 @@ export function laborCategories(ledger: Ledger, employeeId: string, activeOnly =
   return (ledger.staffCategories ?? []).filter((c) => ids.includes(c.id) && (!activeOnly || c.active !== false));
 }
 /** Category price valid on the effective date, never the most recently scheduled future price. */
-export function categoryCostAt(category:NonNullable<Ledger["staffCategories"]>[number],date:string):number | undefined {
- return category.rates?.filter((r)=>r.validFrom<=date).sort((a,b)=>a.validFrom.localeCompare(b.validFrom)||a.at.localeCompare(b.at)).at(-1)?.hourlyCost ?? (category.rates?.length ? category.legacyHourlyCost : category.hourlyCost);
+type StaffCategory = NonNullable<Ledger["staffCategories"]>[number];
+
+export function categoryRateAt(category: StaffCategory, date: string) {
+ return category.rates?.filter((r)=>r.validFrom<=date).sort((a,b)=>a.validFrom.localeCompare(b.validFrom)||a.at.localeCompare(b.at)).at(-1);
+}
+
+export function categoryCostAt(category: StaffCategory, date: string): number | undefined {
+ return categoryRateAt(category, date)?.hourlyCost ?? (category.rates?.length ? category.legacyHourlyCost : category.hourlyCost);
 }
 /** Individual exception, otherwise the selected labor category, effective on the worked date. */
 export function employeeCost(ledger: Ledger, employee: Operator, date: string, categoryId?: string, history: PriceRecord[] = []): { hourlyCost:number; categoryId?:string; category?:HourCategory } {

@@ -84,12 +84,13 @@ export function readDemo(storage: DemoStorage | null = browserStorage()): DemoDa
 }
 
 /** Guarda los datos de la demo. Devuelve false si el navegador no lo permite (por ejemplo, sin espacio). */
-export function writeDemo(data: DemoData, storage: DemoStorage | null = browserStorage(), now = new Date().toISOString()): boolean {
+export function writeDemo(data: DemoData, storage: DemoStorage | null = browserStorage(), now = new Date().toISOString(), verify = false): boolean {
   try {
     if (!storage) return false;
     const snap: DemoSnapshot = { version: DEMO_SCHEMA_VERSION, savedAt: now, data };
-    storage.setItem(DEMO_DATA_KEY, JSON.stringify(snap));
-    return true;
+    const serialized = JSON.stringify(snap);
+    storage.setItem(DEMO_DATA_KEY, serialized);
+    return !verify || storage.getItem(DEMO_DATA_KEY) === serialized;
   } catch {
     return false;
   }

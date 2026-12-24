@@ -106,3 +106,232 @@ it("un presupuesto histórico global sin horas ni categoría identificada conser
  const p=project({budgetLines:[line("admin",null,40000)],actualEntries:[]}),l={...ledger(),internalHours:[{id:"legacy-work",employeeId:"juan",projectId:"p",categoryId:"sales",categoryName:"Comercial",costCategory:"admin" as const,date:day,hours:10,hourlyCost:8000,task:"Trabajo comercial",createdAt:now}]};const rows=laborCostDetails(p,l);expect(rows).toHaveLength(1);expect(rows[0]).toMatchObject({budget:40000,actual:80000,estimatedHours:0,projected:80000,categoryId:undefined});expect(economicView(p,l,day).econ.projectedFinalCost).toBe(80000);expect(p.budgetLines[0]).toMatchObject({quantity:null,total:40000});
  const labor=project({budgetLines:[line("labor",null,40000)],actualEntries:[{id:"old-global-work",projectId:"p",operatorId:"diego",rubro:"carpinteria_madera",date:day,type:"labor",category:"labor",amount:80000,labor:{hours:8,hourlyCost:10000,role:"Operario"},description:"Trabajo histórico",createdBy:"D",createdAt:now}]});expect(projectEconomics(labor).projectedFinalCost).toBe(80000);
 });
+
+it("al editar muestra la vigencia guardada y deja vacía una fecha desconocida", () => {
+  render(<StaffCategoriesSettings />);
+  fireEvent.click(screen.getByText("Editar categoría Operario"));
+  expect(screen.getByLabelText("Vigente desde")).toHaveValue("2026-11-01");
+  fireEvent.click(screen.getByText("Editar categoría Comercial"));
+  expect(screen.getByLabelText("Vigente desde")).toHaveValue("");
+});
+
+it("guarda dos intervenciones a la tarifa de aprobación y conserva el presupuesto original", async () => {
+  const { ProjectExpansionForm } = await import("@/components/projects/project-expansion-form");
+  const { projectInterventions } = await import("@/lib/project-expansion");
+  const p = oldQuote();
+  p.status = "approved";
+  p.baseline!.capturedAt = "2026-09-01T15:00:00Z";
+  const frozen = structuredClone(p.baseline);
+  const l = ledger();
+  l.staffCategories![0].rates!.push({ validFrom: "2026-09-07", hourlyCost: 20500, by: "G", at: now });
+  useAppStore.setState({ projects: [p], ledger: l });
+  mode("administracion", "juan");
+  const { container } = render(<ProjectExpansionForm project={p} />);
+  const change = (el: Element, value: string) => fireEvent.change(el, {target: {value}});
+  change(screen.getByLabelText("Referencia de la aprobación"), "PR-01");
+  change(screen.getByLabelText("Motivo del adicional"), "Ajustes");
+  change(screen.getByLabelText("Importe adicional sin IVA"), "50000");
+  const date = screen.getByLabelText("Fecha de aprobación");
+  for (const i of [0,1]) {
+    fireEvent.click(screen.getByText("Agregar intervención"));
+    change(screen.getAllByLabelText("Intervención")[i], "Trabajo " + i);
+    change(container.querySelectorAll('input[id^="pr-h-"]')[i], "1");
+  }
+  change(date, "2026-09-06");
+  expect(container.textContent).toContain("Costo presupuestado del adicional pendiente");
+  fireEvent.submit(container.querySelector("form")!);
+  expect(projectInterventions(st().ledger,p.id)).toHaveLength(0);
+  change(date, "2026-09-07");
+  expect(container.textContent).toContain("41.000");
+  expect(container.querySelector("select option[value=craft]")?.textContent).toContain("20.500");
+  fireEvent.submit(container.querySelector("form")!);
+  const works = projectInterventions(st().ledger,p.id);
+  expect(works, container.querySelector('[role=alert]')?.textContent ?? "").toHaveLength(2);
+  for (const work of works) expect(work.lines).toMatchObject([{quantity:1,unitCost:20500,rateQuotedOn:"2026-09-07",rateValidFrom:"2026-09-07"}]);
+  expect(st().projects[0].baseline).toEqual(frozen);
+});
+
+it("usa la fecha elegida en el cotizador para horas productivas y no operarias", () => {
+  const state = quote();
+  state.quoteDate = "2026-11-01";
+  const l = saveStaffCategory(ledger(), {id:"craft",name:"Operario",category:"labor",hourlyCost:12000,validFrom:day}, context);
+  const updated = saveStaffCategory(l, {id:"sales",name:"Comercial",category:"admin",hourlyCost:9000,validFrom:day}, context);
+  const result = computeCalculator(state, "", {
+    projects: [], rates: [], hoursPerDay: 8, overtimeMultiplier: 1.5,
+    salesPrice: 200000, isDemo: false, staffCategories: updated.staffCategories,
+  });
+  expect(result.errors).toEqual([]);
+  expect(result.lines.filter(line => line.staffCategoryId)).toMatchObject([
+    {staffCategoryId:"craft", unitCost:10000, rateQuotedOn:state.quoteDate},
+    {staffCategoryId:"sales", unitCost:8000, rateQuotedOn:state.quoteDate},
+  ]);
+});
+
+it("recupera el borrador histórico por persona y proyecto y lo elimina al confirmar", async () => {
+  const { ProjectExpansionForm } = await import("@/components/projects/project-expansion-form");
+  const { approveExpansion } = await import("@/lib/project-expansion");
+  vi.setSystemTime("2026-12-15T15:00:00Z");
+  const p = oldQuote();
+  p.status = "approved";
+  p.baseline!.capturedAt = "2026-12-01T15:00:00Z";
+  const baseline = structuredClone(p.baseline);
+  const l = ledger();
+  l.staffCategories![0].rates!.push({ validFrom:"2026-09-01", hourlyCost:20500, by:"G", at:now });
+  useAppStore.setState({projects:[p], ledger:l});
+  mode("administracion", "juan");
+  const ctx = {actor:"Administración", now:"2026-12-15T15:00:00.000Z"};
+  const input = {reference:"PR-09", reason:"Reparaciones de 11 mesas", approvedOn:"2026-09-07", commercialAmount:19828000, addedUnits:{i:3}, interventions:[]};
+  expect(() => approveExpansion(p,l,input,ctx)).toThrow(/fecha documentada/);
+  for (const originalApprovedOn of ["2026-09-08","2026-02-30"]) {
+    expect(() => approveExpansion(p,l,{...input,originalApprovedOn},ctx)).toThrow(/aprobación original/);
+  }
+  expect(() => approveExpansion(p,l,{...input,approvedOn:"2026-12-16"},ctx)).toThrow(/futura/);
+  const view = render(<ProjectExpansionForm project={p} />);
+  const fill = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), {target:{value}});
+  fill("Referencia de la aprobación", input.reference);
+  fill("Fecha de aprobación", input.approvedOn);
+  fill(/Fecha documentada/, "2026-08-31");
+  fill("Importe adicional sin IVA", "19828000");
+  fill("Motivo del adicional", input.reason);
+  fill("Mueble 1", "3");
+  fireEvent.click(screen.getByText("Agregar intervención"));
+  fill("Intervención","Ajuste");
+  fireEvent.change(view.container.querySelector('input[id^="pr-h-"]')!,{target:{value:"1"}});
+  view.rerender(<ProjectExpansionForm project={{...p,id:"otro"}} />);
+  expect(screen.getByLabelText("Referencia de la aprobación")).toHaveValue("");
+  view.unmount();
+  mode("administracion", "otro");
+  const other = render(<ProjectExpansionForm project={p} />);
+  expect(screen.getByLabelText("Referencia de la aprobación")).toHaveValue("");
+  other.unmount();
+  mode("administracion", "juan");
+  const restored = render(<ProjectExpansionForm project={p} />);
+  expect(screen.getByLabelText("Intervención")).toHaveValue("Ajuste");
+  expect(screen.getByLabelText(/Fecha documentada/)).toHaveValue("2026-08-31");
+  const { DEMO_DATA_KEY, readDemo, createDemoScenario, parseDemoScenario } = await import("@/store/demo-local");
+  const original = Storage.prototype.setItem;
+  const fail = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function(this: Storage, key, value) {
+    if (key === DEMO_DATA_KEY) throw new Error("Sin espacio");
+    original.call(this, key, value);
+  });
+  const submit = () => fireEvent.submit(restored.container.querySelector("form")!);
+  const materialCost = restored.container.querySelector('input[id^="m-cost-"]')!;
+  fireEvent.change(materialCost,{target:{value:"100"}});
+  submit();
+  expect(screen.getByRole("alert")).toHaveTextContent("materiales incompletos");
+  fireEvent.change(materialCost,{target:{value:""}});
+  submit();
+  expect(screen.getByRole("alert")).toHaveTextContent("almacenamiento local");
+  expect(screen.queryByText(/Ampliación registrada/)).toBeNull();
+  expect(st().ledger.contractRevisions).toHaveLength(0);
+  expect(st().projects[0]).toEqual(p);
+  expect(screen.getByLabelText("Intervención")).toHaveValue("Ajuste");
+  fail.mockImplementation(function(this: Storage, key, value) {
+    if (key !== DEMO_DATA_KEY) original.call(this, key, value);
+  });
+  submit();
+  expect(screen.getByRole("alert")).toHaveTextContent("verificar el guardado");
+  expect(st().ledger.contractRevisions).toHaveLength(0);
+  fail.mockRestore();
+  submit();
+  expect(screen.getByText(/Ampliación registrada con 1 intervención/)).toHaveTextContent("20.500");
+  const snapshot = parseDemoScenario(JSON.stringify(createDemoScenario(readDemo()!)))!.data;
+  const restoredProject = (snapshot.projects as Project[])[0];
+  const restoredLedger = snapshot.ledger as Ledger;
+  expect(restoredProject.baseline).toEqual(baseline);
+  expect(restoredLedger.contractRevisions).toHaveLength(1);
+  const [work] = restoredLedger.contractRevisions[0].expansion!.interventions;
+  expect(restoredProject.budgetLines.filter(line => line.interventionId === work.id)).toEqual(work.lines);
+  expect(work.lines).toMatchObject([{total:20500,quotationItemId:"i",rateQuotedOn:input.approvedOn}]);
+  const before = economicView(p,l,"2026-12-15").econ;
+  const after = economicView(restoredProject,restoredLedger,"2026-12-15").econ;
+  expect(after.projectedFinalCost).toBeCloseTo(before.projectedFinalCost + 20500,2);
+  expect(after.projectedProfit).toBeCloseTo(before.projectedProfit! + 19828000 - 20500,2);
+  expect(after.actualCostToDate).toBe(before.actualCostToDate);
+  const revision = st().ledger.contractRevisions.at(-1)!;
+  expect(revision).toMatchObject({at:ctx.now, next:p.baseline!.salesPrice+19828000, expansion:{
+    approvedOn:input.approvedOn, originalApprovedOn:"2026-08-31", addedUnits:{i:3},
+    interventions:[{lines:[{unitCost:20500}]}],
+  }});
+  expect(st().projects[0].baseline).toEqual(baseline);
+  expect(() => approveExpansion(st().projects[0],st().ledger,{...input,reference:"PR-10",approvedOn:"2026-08-30"},ctx)).toThrow(/aprobación original/);
+  restored.unmount();
+  render(<ProjectExpansionForm project={st().projects[0]} />);
+  expect(screen.getByLabelText("Referencia de la aprobación")).toHaveValue("");
+  expect(screen.queryByLabelText("Intervención")).toBeNull();
+});
+
+describe("Planta vincula el trabajo cotizado sin cambiar la tarifa personal", () => {
+  const rubro = "carpinteria_madera" as const;
+  const plan = {projectId:"p",itemId:"i",operatorId:"diego",date:day,rubro,plannedHours:1};
+  const work = {...plan,requestId:"hora",hours:1};
+  beforeEach(() => {
+    const p = oldQuote();
+    p.budgetLines = [
+      line("labor",2,20500,{unit:"h",rubro,quotationItemId:"i",staffCategoryId:"jr",staffCategoryName:"Planta Junior"}),
+      line("labor",2,23000,{unit:"h",rubro,quotationItemId:"i",staffCategoryId:"sr",staffCategoryName:"Planta Senior"}),
+    ];
+    p.baseline!.lines = structuredClone(p.budgetLines);
+    p.baseline!.budgetTotal = 87000;
+    useAppStore.setState({projects:[p],assignments:[]});
+    mode("jefe_planta");
+  });
+  const labor = () => economicView(st().projects[0],st().ledger,day).econ.categories.find(c => c.category==="labor");
+  it.each([["jr",79000],["sr",76500],[null,99500]] as const)("asignación %s conserva el costo de Diego y descuenta solo lo ejecutado", (budgetCategoryId,projected) => {
+    const baseline = structuredClone(st().projects[0].baseline);
+    const [assignmentId] = ok(st().saveAssignmentsBatch("plan",[{...plan,budgetCategoryId}]));
+    expect(labor()).toMatchObject({budget:87000,actual:0,projected:87000});
+    mode("operario","diego");
+    ok(st().executeWorkLocal({...work,assignmentId}));
+    expect(st().projects[0].actualEntries).toMatchObject([{categoryId:"craft",budgetCategoryId,amount:12500}]);
+    expect(labor()).toMatchObject({actual:12500,projected});
+    expect(st().projects[0].baseline).toEqual(baseline);
+  });
+  it("una categoría única se conserva al reintentar y el exceso no consume otra intervención", () => {
+    const p = st().projects[0];
+    const junior = p.budgetLines[0];
+    const extra = {...junior,id:"otra",interventionId:"reparacion",unitCost:23000,total:46000};
+    useAppStore.setState({projects:[{...p,budgetLines:[junior,extra]}]});
+    const [assignmentId] = ok(st().saveAssignmentsBatch("unica",[plan]));
+    expect(ok(st().saveAssignmentsBatch("unica",[plan]))).toEqual([assignmentId]);
+    expect(st().assignments[0].budgetCategoryId).toBe("jr");
+    mode("operario","diego");
+    ok(st().executeWorkLocal({...work,assignmentId,hours:3}));
+    ok(st().executeWorkLocal({...work,assignmentId,hours:3}));
+    expect(labor()).toMatchObject({actual:37500,projected:83500});
+  });
+  it("exige elegir en Planta y permite vincular una hora anterior con historial", async () => {
+    const {ExecutionReviews} = await import("@/components/plant/execution-review");
+    expect(st().saveAssignment(plan).ok).toBe(false);
+    expect(st().saveAssignmentsBatch("invalido",[{...plan,budgetCategoryId:"craft"}]).ok).toBe(false);
+    const dialog = render(<AssignmentDialog draft={plan} onClose={()=>{}} />);
+    expect(screen.getByLabelText("Categoría presupuestada")).toHaveValue("");
+    dialog.unmount();
+    mode("operario","diego");
+    ok(st().executeWorkLocal(work));
+    expect(laborCostDetails(st().projects[0],st().ledger).find(r=>r.actualHours)?.name).toMatch(/pendiente de vincular/);
+    mode("jefe_planta");
+    const id = ok(st().saveAssignment({...plan,budgetCategoryId:"jr"}));
+    render(<ExecutionReviews />);
+    fireEvent.change(screen.getByLabelText("Asignación del mismo día"),{target:{value:id}});
+    fireEvent.change(screen.getByLabelText("Motivo del vínculo"),{target:{value:"Plan verificado"}});
+    fireEvent.click(screen.getByText("Vincular horas con historial"));
+    expect(st().projects[0].actualEntries).toMatchObject([{amount:12500,corrections:[{reason:"Plan verificado",next:{budgetCategoryId:"jr"}}]}]);
+    expect(labor()).toMatchObject({actual:12500,projected:79000});
+  });
+});
+
+
+it("avisa si el borrador no puede recuperarse y conserva su contenido", async () => {
+  const { ProjectExpansionForm } = await import("@/components/projects/project-expansion-form");
+  mode("administracion","juan");
+  const p = oldQuote();
+  const key = JSON.stringify(["blerp-expansion-v1","juan",p.id,p.baseline!.capturedAt]);
+  const raw = JSON.stringify({works:[{itemId:"i",quote:{name:"Borrador incompleto"}}]});
+  sessionStorage.setItem(key,raw);
+  render(<ProjectExpansionForm project={p} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("No se pudo recuperar el borrador");
+  expect(sessionStorage.getItem(key)).toBe(raw);
+  fireEvent.click(screen.getByText(/Descartar borrador incompatible/));
+  expect(sessionStorage.getItem(key)).toBeNull();
+});

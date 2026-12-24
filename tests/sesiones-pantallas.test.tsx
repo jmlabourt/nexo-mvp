@@ -96,7 +96,6 @@ describe("Configuración por sesión", () => {
     render(<SettingsPage />);
     const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
     expect(tabs).toEqual([
-      "Capacidad: consulta",
       "Costos",
       "Alertas",
       "Indicadores y cálculos",

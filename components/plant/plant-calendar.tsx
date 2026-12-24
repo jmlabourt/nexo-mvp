@@ -2,6 +2,7 @@
 // Calendario del Jefe de planta (Lote 6 · Fase 3): grilla operarios × días (lunes a domingo). Cada celda muestra horas
 // asignadas / capacidad del día (ej. 6/8 h) y un chip por proyecto, uno al lado del otro, con el color del proyecto.
 // Rojo si lo asignado pasa la capacidad; gris si no es día laborable (días del operario y excepciones). Sin importes.
+import { budgetOptions } from "@/lib/budget-work";
 import { createId } from "@/lib/activity";
 import { weeklyCapacity, withExternalHours } from "@/lib/frontend-work";
 import { useConfirmedAction } from "@/store/confirmed-action";
@@ -18,7 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import type { AssignmentDraft } from "./assignment-dialog";
 
-export function PlantCalendar({ operators, today, onAssign }: { operators: Operator[]; today: string; onAssign: (d: AssignmentDraft) => void }) {
+export function PlantCalendar({ operators, today, onAssign, children }: { children?: React.ReactNode; operators: Operator[]; today: string; onAssign: (d: AssignmentDraft) => void }) {
   const projects = useAppStore((s) => s.projects);
   const assignments = useAppStore((s) => s.assignments);
   const exceptions = useAppStore((s) => s.dayExceptions);
@@ -32,7 +33,7 @@ export function PlantCalendar({ operators, today, onAssign }: { operators: Opera
   const copyWeek = async () => {
     setCopying(true);
     const source = assignments.filter((a) => a.date >= week[0] && a.date <= week[6]);
-    const inputs=source.filter(a=>!assignments.some(other=>other.date===addDays(a.date,7)&&other.operatorId===a.operatorId&&other.projectId===a.projectId&&other.rubro===a.rubro&&other.itemId===a.itemId)).map(a=>({...a,date:addDays(a.date,7)}));
+    const inputs=source.filter(a=>!assignments.some(other=>other.date===addDays(a.date,7)&&other.operatorId===a.operatorId&&other.projectId===a.projectId&&other.rubro===a.rubro&&other.itemId===a.itemId&&other.interventionId===a.interventionId&&other.budgetCategoryId===a.budgetCategoryId)).map(a=>({...a,date:addDays(a.date,7)}));
     if(!inputs.length){setCopyMessage("No quedan asignaciones para copiar.");setCopying(false);return;}
     const result=await saveBatch(`${copyId}-${week[0]}-${source.map(a=>`${a.id}:${a.plannedHours}`).sort().join("|")}`,inputs);
     setCopyMessage(result.ok?`${result.value.length} asignaciones copiadas a la próxima semana. No se generaron horas reales.`:`No se guardaron asignaciones. ${result.error}`);
@@ -49,7 +50,12 @@ export function PlantCalendar({ operators, today, onAssign }: { operators: Opera
   };
 
   return (
-    <Card>
+    <>
+    {capacity.pendingConfiguration && <p role="status" className="rounded bg-amber-50 p-3 text-sm text-amber-900">
+      {capacity.unconfiguredEmployeeIds.length} {capacity.unconfiguredEmployeeIds.length === 1 ? "persona" : "personas"} sin rubros habilitados en la semana del {formatDate(week[0])}. Avisá a Gerencia para revisar Personal.
+    </p>}
+    {children}
+    <Card id="calendario-asignaciones" className="scroll-mt-20">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <div>
           <CardTitle>
@@ -73,7 +79,6 @@ export function PlantCalendar({ operators, today, onAssign }: { operators: Opera
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-slate-600">Horas disponibles: {formatNumber(capacity.available)} · Planificadas: {formatNumber(capacity.planned)} · Necesarias estimadas: {formatNumber(capacity.needed)}. La planificación no es ejecución ni se suma a la demanda.</p>
-        {capacity.pendingConfiguration && <p role="status" className="text-sm text-slate-600">Capacidad por rubro pendiente de configuración en Personal: hay personas productivas sin rubros habilitados.</p>}
         {copyMessage && <p role="status" className="text-xs text-slate-600">{copyMessage}</p>}
         {shown.size > 0 && (
           <ul aria-label="Proyectos de la semana" className="flex flex-wrap gap-1.5 text-xs">
@@ -132,6 +137,7 @@ export function PlantCalendar({ operators, today, onAssign }: { operators: Opera
         </div>
       </CardContent>
     </Card>
+    </>
   );
 }
 
@@ -151,6 +157,7 @@ function Cell({
   onAssign: (d: AssignmentDraft) => void;
 }) {
   const assignments = useAppStore((s) => s.assignments);
+  const projects = useAppStore(s => s.projects);
   const off = !cell.capacity.working;
   const label = `${operator.name}, ${formatDate(cell.date)}: ${formatNumber(cell.planned)} de ${formatNumber(cell.capacity.hours)} h${off ? " (no laborable)" : ""}${cell.over ? `, se pasa ${formatNumber(cell.overBy)} h` : ""}`;
   return (
@@ -183,7 +190,19 @@ function Cell({
       {cell.chips.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">
           {cell.chips.map((c) => {
-            const first = assignments.find((a) => a.id === c.assignmentIds[0]);
+            const plans = c.assignmentIds.flatMap(id => assignments.find(a => a.id === id) ?? []);
+            if (plans.some(a => a.budgetCategoryId !== undefined)) {
+              const lines = projects.find(p => p.id === c.projectId)?.budgetLines ?? [];
+              return plans.map(a => {
+                const name = a.budgetCategoryId === null ? "Adicional" : budgetOptions(lines,a).get(a.budgetCategoryId ?? "") ?? rubroLabel(a.rubro);
+                return <button key={a.id} type="button" onClick={() => onAssign(a)}
+                  title={rubroLabel(a.rubro)}
+                  className={cn("rounded border px-1.5 py-0.5 text-[11px] font-medium tabular hover:ring-1 hover:ring-blue-400", colorOf(c.projectId))}>
+                  {code(c.projectId)} · {name} · {formatNumber(a.plannedHours)} h
+                </button>;
+              });
+            }
+            const first = plans[0];
             const rubros = c.assignmentIds.map((id) => assignments.find((a) => a.id === id)).filter((a) => a !== undefined).map((a) => rubroLabel(a.rubro));
             return (
               <button

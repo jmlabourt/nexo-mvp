@@ -33,7 +33,7 @@ const BASE_INDICATORS: Indicator[] = [
   },
   {
     id:"cash_period",name:"Resultado de caja registrado",meaning:"Cobros efectivos menos pagos efectivos registrados en el rango; no es ganancia económica.",
-    formula:"Σ cobros por fecha de ingreso − Σ pagos de proveedores por fecha efectiva de débito.",source:"Ledger compartido de Administración; solicitudes de Compras y e-cheqs emitidos no generan pagos.",params:"Desde/Hasta del Dashboard.",period:"Movimientos dentro del rango, hasta el corte de hoy si Hasta es futuro.",limits:"Sin integración bancaria. No equivale a saldo en banco; faltan flujos no registrados. Costos generales informativos y salarios no acreditan pagos.",updates:"Al registrar o corregir un cobro/pago efectivo."
+    formula:"Σ cobros por fecha de ingreso − Σ pagos de proveedores por fecha efectiva de débito.",source:"Registro de cobros y pagos; solicitudes de Compras y e-cheqs emitidos no generan pagos.",params:"Desde/Hasta del Dashboard.",period:"Movimientos dentro del rango, hasta el corte de hoy si Hasta es futuro.",limits:"Sin integración bancaria. No equivale a saldo en banco; faltan flujos no registrados. Costos generales informativos y salarios no acreditan pagos.",updates:"Al registrar o corregir un cobro/pago efectivo."
   },
   {
     id: "contract_current",
@@ -171,11 +171,11 @@ const BASE_INDICATORS: Indicator[] = [
     id: "projected_cost",
     name: "Costo final proyectado",
     meaning: "Cuánto va a costar el proyecto al cerrarse si lo que falta sale como se presupuestó.",
-    formula: "Suma por grupo identificable de categoría/rubro: max(presupuesto, real + horas/cantidades pendientes a valor cotizado). Horas no operarias del ledger sustituyen su partida; no se suman completas al presupuesto ya inclusivo. Financiero proyectado=max(presupuestado,incurrido), sin duplicación.",
+    formula: "Mano de obra productiva con categoría cotizada por rubro e intervención: costo real individual + máximo(0, horas cotizadas − ejecutadas vinculadas) × costo medio cotizado por hora. Planta identifica la categoría en la asignación. Si es única se reconoce por alcance. Trabajo adicional o pendiente de vincular suma su real una vez sin descontar horas. Para los demás grupos se mantiene el mayor entre presupuesto y real más cantidades pendientes. Horas no operarias del ledger sustituyen su partida; no se suman completas al presupuesto ya inclusivo. Financiero proyectado=max(presupuestado,incurrido), sin duplicación.",
     source: "Presupuesto congelado, actualEntries, materialUsages, internalHours/categorías, asignaciones monetarias y externos: laborCostDetails/projectedAmounts/projectEconomics; economicView completa financiación y corte temporal.",
     params: "Ninguno.",
     period: "Proyectos en curso: proyección al corte. Cerrados: costos registrados; solo es final con validación compartida de profitView y sin pendientes.",
-    limits: "Nunca baja del presupuesto ni del costo real. No es una predicción.",
+    limits: "Una hora real de menor costo puede reducir la proyección. Las horas ambiguas requieren revisión de Planta.",
     updates: ON_RECORD,
   },
   {

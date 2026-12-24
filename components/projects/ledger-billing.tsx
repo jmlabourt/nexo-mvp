@@ -12,6 +12,7 @@ import {
   billingStatus,
   BILLING_STATUS_LABELS,
   handoverOf,
+  handoversOf,
   invoiceBalance,
   updatedFinancialInput,
   registerCollection,
@@ -45,15 +46,17 @@ export function LedgerBillingTab({ project,includeSupplierPayments=true }: { pro
   const today = useToday();
   const ledger = useAppStore((s) => s.ledger);
   const {session}=useIdentity();
-  const writable=useAppStore(s=>s.demoLocal)&&session==="administracion";
+  const local = useAppStore((s) => s.demoLocal);
+  const writable = local && session === "administracion";
   const record = useAppStore((s) => s.recordLedger);
   const [error, setError] = useState("");
-  const [inv, setInv] = useState({ number: "", date: today, amount: "", dueDate:"",condition:"",milestoneId:"",notes:"" });
+  const [inv, setInv] = useState({ number: "", date: today, amount: "", dueDate:"",condition:"",milestoneId:"",handoverId:"",notes:"" });
   const [col, setCol] = useState({ invoiceId: "", date: today, amount: "", notes:"" });
 
   if (project.status === "quotation") return <p className="text-sm text-slate-500">Una cotización no tiene facturación: es una venta potencial.</p>;
 
   const b = billingStatus(project, ledger);
+  const handovers = handoversOf(ledger, project.id);
   const invoices = ledger.salesInvoices.filter((i) => i.projectId === project.id).sort((a, c) => a.date.localeCompare(c.date));
   const collections = ledger.collections.filter((c) => c.projectId === project.id).sort((a, c) => a.date.localeCompare(c.date));
   const done = (r: { ok: boolean; error?: string }) => {
@@ -91,6 +94,22 @@ export function LedgerBillingTab({ project,includeSupplierPayments=true }: { pro
               </div>
             ))}
           </dl>
+          {handovers.length > 0 && (
+            <div className="space-y-1 text-sm">
+              <p className="font-medium">Entregas al cliente</p>
+              <ul className="space-y-1" aria-label="Historial de entregas">
+                {handovers.map((delivery) => (
+                  <li key={delivery.id}>
+                    {formatDate(delivery.date)} · {delivery.quantities
+                      ? Object.values(delivery.quantities).reduce((total, quantity) => total + quantity, 0) + " unidades"
+                      : "Entrega completa"}
+                    {local && (invoices.some((invoice) => !invoice.cancelled && invoice.handoverId === delivery.id) ? " · Con factura vinculada" : " · Factura pendiente de vincular")}
+                    {delivery.notes ? ` · ${delivery.notes}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {b.overInvoiced > 0 && <p className="text-sm text-amber-800">Se facturaron {formatCurrency(b.overInvoiced)} por encima del contrato vigente. Revisá si corresponde un cambio de contrato (lo registra Administración).</p>}
           {b.advances > 0 && <p className="text-sm text-slate-600">Anticipos sin factura: {formatCurrency(b.advances)}. Al emitir la factura, aplicalos para no contarlos dos veces.</p>}
 
@@ -111,7 +130,7 @@ export function LedgerBillingTab({ project,includeSupplierPayments=true }: { pro
               )}
               {invoices.map((i) => (
                 <TR key={i.id}>
-                  <TD>{i.number}{i.cancelled&&" · Anulada"}{i.dueDate&&` · vence ${i.dueDate}`} {i.notes && <span className="text-xs text-slate-500">· {i.notes}</span>}</TD>
+                  <TD>{i.number}{i.cancelled&&" · Anulada"}{i.dueDate&&` · vence ${formatDate(i.dueDate)}`} {i.notes && <span className="text-xs text-slate-500">· {i.notes}</span>}</TD>
                   <TD className="tabular">{formatDate(i.date)}</TD>
                   <TD className="text-right tabular">{formatCurrency(i.amount)}</TD>
                   <TD className="text-right tabular">{formatCurrency(invoiceBalance(ledger, i.id))}</TD>
@@ -168,7 +187,7 @@ export function LedgerBillingTab({ project,includeSupplierPayments=true }: { pro
                 className="space-y-2 rounded-md border border-slate-200 p-3"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (done(record(["administracion"], (l, ctx) => registerSalesInvoice(l, project, { number: inv.number, date: inv.date, amount: num(inv.amount),dueDate:inv.dueDate||undefined,condition:inv.condition||undefined,milestoneId:inv.milestoneId||undefined,notes:inv.notes||undefined }, ctx)))) setInv({ number: "", date: today, amount: "",dueDate:"",condition:"",milestoneId:"",notes:"" });
+                  if (done(record(["administracion"], (l, ctx) => registerSalesInvoice(l, project, { number: inv.number, date: inv.date, amount: num(inv.amount),dueDate:inv.dueDate||undefined,condition:inv.condition||undefined,milestoneId:inv.milestoneId||undefined,handoverId:inv.handoverId||undefined,notes:inv.notes||undefined }, ctx)))) setInv({ number: "", date: today, amount: "",dueDate:"",condition:"",milestoneId:"",handoverId:"",notes:"" });
                 }}
               >
                 <h3 className="text-sm font-semibold">Registrar factura de venta</h3>
@@ -177,7 +196,11 @@ export function LedgerBillingTab({ project,includeSupplierPayments=true }: { pro
                   <Field label="Emisión"><Input type="date" value={inv.date} onChange={(e) => setInv({ ...inv, date: e.target.value })} /></Field>
                   <Field label="Importe sin IVA"><Input inputMode="decimal" value={inv.amount} onChange={(e) => setInv({ ...inv, amount: e.target.value })} /></Field>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-3"><Field label="Vencimiento"><Input type="date" value={inv.dueDate} onChange={e=>setInv({...inv,dueDate:e.target.value})}/></Field><Field label="Condición acordada"><Input value={inv.condition} onChange={e=>setInv({...inv,condition:e.target.value})}/></Field><Field label="Hito facturado"><Select value={inv.milestoneId} onChange={e=>setInv({...inv,milestoneId:e.target.value})}><option value="">Sin hito identificado</option>{ledger.paymentTerms.find(t=>t.projectId===project.id)?.schedule.map(h=><option key={h.id} value={h.id}>{h.label} · {h.date}</option>)}</Select></Field></div>
+                {handovers.length > 0 && <Field label="Entrega facturada"><Select value={inv.handoverId} onChange={(e) => setInv({ ...inv, handoverId: e.target.value })}>
+                  <option value="">Sin entrega identificada</option>
+                  {handovers.map((delivery) => <option key={delivery.id} value={delivery.id}>{formatDate(delivery.date)} · {delivery.quantities ? `${Object.values(delivery.quantities).reduce((sum, n) => sum + n, 0)} unidades` : "Entrega completa"}</option>)}
+                </Select></Field>}
+                <div className="grid gap-2 sm:grid-cols-3"><Field label="Vencimiento"><Input type="date" value={inv.dueDate} onChange={e=>setInv({...inv,dueDate:e.target.value})}/></Field><Field label="Condición acordada"><Input value={inv.condition} onChange={e=>setInv({...inv,condition:e.target.value})}/></Field><Field label="Hito facturado"><Select value={inv.milestoneId} onChange={e=>setInv({...inv,milestoneId:e.target.value})}><option value="">Sin hito identificado</option>{ledger.paymentTerms.find(t=>t.projectId===project.id)?.schedule.map(h=><option key={h.id} value={h.id}>{h.label} · {formatDate(h.date)}</option>)}</Select></Field></div>
                 <Field label="Soporte / referencia de factura (opcional)"><Input value={inv.notes} onChange={e=>setInv({...inv,notes:e.target.value})}/></Field>
                 <Button type="submit" size="sm">Registrar factura</Button>
               </form>
@@ -230,7 +253,7 @@ export function LedgerBillingTab({ project,includeSupplierPayments=true }: { pro
               <dd className="mt-1 text-base font-semibold tabular">{updated.ok ? formatCurrency(updated.amount) : "No calculable"}</dd>
               <dd className="mt-1 text-xs text-slate-500">
                 {updated.ok
-                  ? `Inicio ${formatDate(project.startDate)} · entrega ${handoverOf(ledger, project.id) ? "real" : "prevista"} ${formatDate(updatedInput.deliveryDate)} · ${updated.tranches.length} ${updated.tranches.length === 1 ? "tramo" : "tramos"} sobre el saldo, con los cobros reales y lo que falta cobrar (lo vencido, a hoy).`
+                  ? `Inicio ${formatDate(project.startDate)} · entrega ${handoverOf(ledger, project) ? "real" : "prevista"} ${formatDate(updatedInput.deliveryDate)} · ${updated.tranches.length} ${updated.tranches.length === 1 ? "tramo" : "tramos"} sobre el saldo, con los cobros reales y lo que falta cobrar (lo vencido, a hoy).`
                   : updated.reason}
               </dd>
             </div>

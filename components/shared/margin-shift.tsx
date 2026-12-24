@@ -24,17 +24,19 @@ export function MarginShift({
   from,
   to,
   size = "md",
+  fromLabel = "Esperada",
   toLabel = "Proyectada",
 }: {
   from: number | null;
   to?: number | null;
   size?: "md" | "xl";
+  fromLabel?: string;
   toLabel?: string;
 }) {
   const big = size === "xl";
   const expected = (
     <div>
-      <div className="text-xs font-medium text-slate-500">Esperada</div>
+      <div className="text-xs font-medium text-slate-500">{fromLabel}</div>
       <div className={cn("font-semibold tabular text-slate-900", big ? "text-4xl" : "text-xl")}>{formatPercent(from)}</div>
     </div>
   );

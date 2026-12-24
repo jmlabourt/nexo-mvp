@@ -290,7 +290,7 @@ export function designChangeAlerts(projects: readonly Project[], corrections: re
         title: `Diseño ${up.length > 0 ? "aumentó" : "cambió"} materiales: ${what}${more}`,
         message: `${changes.map((c) => `${c.description}: ${changeText(c)} ${c.unit}${c.reason ? ` (${c.reason})` : ""}`).join(" · ")}.`,
         impactAmount: impact,
-        action: "Compras → Necesidades: comprar la cantidad real. Gerencia → ficha del proyecto: desvío de materiales por cantidad.",
+        action: "Compras → Por comprar: comprar la cantidad real. Gerencia → ficha del proyecto: desvío de materiales por cantidad.",
       }),
     ];
   });

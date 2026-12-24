@@ -42,6 +42,7 @@ import { BudgetTab } from "@/components/budget/budget-tab";
 import { MaterialsTab } from "@/components/materials/materials-tab";
 import { ActualCostsTab } from "@/components/actual-costs/actual-costs-tab";
 import { RecordDialog } from "@/components/actual-costs/record-dialog";
+import { AlertLevelBadge } from "@/components/shared/badges";
 import { AlertItem } from "@/components/alerts/alert-item";
 import { BackButton } from "@/components/layout/back-button";
 
@@ -178,7 +179,15 @@ export function ProjectDetail({ id, tab: initialTab, purchase }: { id: string; t
               {alerts.length === 0 ? (
                 <p className="text-sm text-slate-500">{p.status === "completed" ? "Los proyectos finalizados no generan alertas." : p.status === "quotation" ? "Los proyectos en Cotización no generan alertas." : "Sin alertas abiertas."}</p>
               ) : (
-                alerts.slice(0, 5).map((a) => <AlertItem key={a.id} alert={a} showProject={false} compact />)
+                alerts.slice(0, 5).map((a, _, visible) => {
+                  const group = visible.filter(b => b.kind === "unassigned" && b.projectId === a.projectId && b.level === a.level);
+                  if (a.kind !== "unassigned" || group.length < 2) return <AlertItem key={a.id} alert={a} showProject={false} compact />;
+                  if (a !== group[0]) return null;
+                  return <details key={a.id} className="space-y-2">
+                    <summary className="cursor-pointer font-medium"><AlertLevelBadge level={a.level} /> Faltan operarios ({group.length} alertas)</summary>
+                    {group.map(b => <AlertItem key={b.id} alert={b} showProject={false} compact />)}
+                  </details>;
+                })
               )}
               {alerts.length > 5 && (
                 <Link href="/alerts" className="text-sm text-blue-700">

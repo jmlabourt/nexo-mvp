@@ -2,7 +2,7 @@
 import { useAppStore } from "@/store/use-app-store";
 import { projectHoldings,type StockState } from "@/lib/stock";
 import type {Project} from "@/types";
-import { formatQty } from "@/lib/formatting";
+import { formatDate, formatQty } from "@/lib/formatting";
 /** Avisos derivados del saldo físico y sus movimientos, sin registros paralelos ni avisos por render. */
 export function materialArrivalNotices(projects:Project[],stock:StockState){
  const groups=new Map<string,{id:string;code:string;material:string;unit:string;quantity:number;date:string;by:string}>();
@@ -15,5 +15,5 @@ export function materialArrivalNotices(projects:Project[],stock:StockState){
 }
 export function MaterialArrivalNotices(){
  const projects=useAppStore(s=>s.projects),stock=useAppStore(s=>s.stock);const rows=materialArrivalNotices(projects,stock);if(!rows.length)return null;
- return <section aria-label="Material recibido o asignado disponible" className="rounded border border-blue-200 bg-blue-50 p-3 text-sm"><h2 className="font-semibold">Material recibido o asignado disponible</h2>{rows.map(r=><p key={r.id}>{r.code} · {r.material}: {formatQty(r.quantity,r.unit)} disponibles · último ingreso {r.date} por {r.by}</p>)}<p className="text-xs">Se actualiza al consumir, devolver o transferir. La recepción no crea horas ni costo de consumo.</p></section>;
+ return <section aria-label="Material recibido o asignado disponible" className="rounded border border-blue-200 bg-blue-50 p-3 text-sm"><h2 className="font-semibold">Material recibido o asignado disponible</h2>{rows.map(r=><p key={r.id}>{r.code} · {r.material}: {formatQty(r.quantity,r.unit)} disponibles · último ingreso {formatDate(r.date)} por {r.by}</p>)}<p className="text-xs">Se actualiza al consumir, devolver o transferir. La recepción no crea horas ni costo de consumo.</p></section>;
 }

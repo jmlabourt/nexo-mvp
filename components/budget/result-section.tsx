@@ -41,7 +41,7 @@ export function ResultSection({ state, onState, result, projectType, salesPrice,
 
   return (
     <Section
-      title="Resultado"
+      title="Costos adicionales y objetivos"
       help={
         <>
           <span className="block">Todos los importes son sin IVA. Rentabilidad = ganancia sobre el precio de venta.</span>
@@ -73,13 +73,13 @@ export function ResultSection({ state, onState, result, projectType, salesPrice,
         {state.finance ? (
           <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-slate-600">Costo financiero</span>
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-right text-sm tabular">{state.financialPct} %</span>
+            <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-right text-sm tabular">{state.financialPct} % sobre la venta</span>
             <span className="text-xs text-slate-500">Calculado con las condiciones de cobro (abajo).</span>
           </div>
         ) : (
           <NumField
             id="c-fin"
-            label="Costo financiero"
+            label="Costo financiero (% sobre la venta)"
             suffix="%"
             value={state.financialPct}
             onChange={(v) => onState({ financialPct: v })}
@@ -107,6 +107,7 @@ export function ResultSection({ state, onState, result, projectType, salesPrice,
       <FinanceFields state={state} onState={onState} />
 
       <div className="mt-4 space-y-3 text-sm">
+        <h3 className="font-semibold">Resultado</h3>
         {!result.hasContent ? (
           <p className="text-slate-500">Cargá al menos un costo para ver un precio sugerido.</p>
         ) : b.suggestedPrice === null ? (

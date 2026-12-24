@@ -102,6 +102,7 @@ export interface DeliveryResult {
 }
 
 export interface DirectMaterialUsageInput extends DeliveryInput {
+  interventionId?: string;
   consumed: number;
   waste: number;
   leftover: number;
@@ -440,13 +441,13 @@ export function registerMaterialsLocal(project: Project, stock: StockState, deli
   const change: StockChange = { lots:[],movements:[] };
   const used = input.consumed + input.waste > EPS ? consumeMaterial(next,{ projectId:project.id,materialId:input.materialId,consumed:input.consumed,waste:input.waste,itemId:input.itemId,date:input.date,note:`Registro de materiales ${id}` },ctx) : { lots:[],movements:[],parts:[] };
   next = applyChange(next,used);change.movements.push(...used.movements);
-  const usages: MaterialUsageEntry[] = used.parts.map((part) => ({ id:createId("use"),projectId:project.id,itemId:input.itemId,materialId:input.materialId,materialName:part.lot.materialName,unit:part.lot.unit,date:input.date,quantityConsumed:part.consumed,wasteQuantity:part.waste,reusableLeftoverQuantity:0,unitCost:part.lot.unitCost,unitCostOrigin:usageOrigin(part.lot),source:usageSource(part.lot,project.id),lotId:part.lot.id,notes:`Registro de materiales ${id}`,createdBy:ctx.actor,createdAt:ctx.now }));
+  const usages: MaterialUsageEntry[] = used.parts.map((part) => ({ id:createId("use"),projectId:project.id,itemId:input.itemId,...(input.interventionId ? { interventionId: input.interventionId } : {}),materialId:input.materialId,materialName:part.lot.materialName,unit:part.lot.unit,date:input.date,quantityConsumed:part.consumed,wasteQuantity:part.waste,reusableLeftoverQuantity:0,unitCost:part.lot.unitCost,unitCostOrigin:usageOrigin(part.lot),source:usageSource(part.lot,project.id),lotId:part.lot.id,notes:`Registro de materiales ${id}`,createdBy:ctx.actor,createdAt:ctx.now }));
   if (input.leftover > EPS) {
     const left = markLeftover(next,{ projectId:project.id,materialId:input.materialId,quantity:input.leftover,date:input.date,note:`Registro de materiales ${id}` },ctx);
     next = applyChange(next,left);change.lots.push(...left.lots);change.movements.push(...left.movements);
     for (const m of left.movements.filter((m) => m.kind === "to_leftover")) {
       const lot = stock.lots.find((l) => l.id === m.lotId) ?? next.lots.find((l) => l.id === m.lotId)!;
-      usages.push({ id:createId("use"),projectId:project.id,itemId:input.itemId,materialId:input.materialId,materialName:option.materialName,unit:lot.unit,date:input.date,quantityConsumed:0,wasteQuantity:0,reusableLeftoverQuantity:m.quantity,unitCost:lot.unitCost,unitCostOrigin:usageOrigin(lot),source:usageSource(lot,project.id),lotId:lot.id,notes:`Registro de materiales ${id}`,createdBy:ctx.actor,createdAt:ctx.now });
+      usages.push({ id:createId("use"),projectId:project.id,itemId:input.itemId,...(input.interventionId ? { interventionId: input.interventionId } : {}),materialId:input.materialId,materialName:option.materialName,unit:lot.unit,date:input.date,quantityConsumed:0,wasteQuantity:0,reusableLeftoverQuantity:m.quantity,unitCost:lot.unitCost,unitCostOrigin:usageOrigin(lot),source:usageSource(lot,project.id),lotId:lot.id,notes:`Registro de materiales ${id}`,createdBy:ctx.actor,createdAt:ctx.now });
     }
   }
   for (const u of input.units ?? []) {
